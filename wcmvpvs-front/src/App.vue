@@ -55,6 +55,7 @@
         :inert="!hasSplashMinimumElapsed"
         :aria-hidden="!hasSplashMinimumElapsed || undefined"
         :initial-data-ready="hasCheckedActiveEvent && !isFetchingActiveEvent && !isHydratingNewUiVote"
+        :presentation-ready="hasSplashMinimumElapsed"
         :organization-slug="organizationSlug"
         :event-id="resolvedEventId"
         :team-name="newUiTeamName"

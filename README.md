@@ -1,5 +1,48 @@
 # wcmvpvotingsystem
 
+## ABX Fan Stories
+
+Dopo il deploy, il backend applica automaticamente la migrazione
+`wcmvpvs-back/service/database/fan_stories.sql`. L'iniziativa e i singoli banner
+partono disattivati.
+
+1. Accedi con un account superadmin a `/admin/master/new/fan-stories`.
+2. In **Disponibilità del banner**, attiva la funzionalità globale.
+3. Scegli una società e seleziona **Abilita banner**. Apri `/<slug>/new` con un profilo tifoso autenticato di quella società per vedere l'invito.
+
+La disponibilità è unica per profilo e società. Da **Profilo tifoso → ABX Fan
+Stories** è possibile ritirarla anche se il banner o l'iniziativa sono
+disattivati. Il ritiro chiude la scheda editoriale, toglie il recapito
+dall'elenco e cancella le note. Lo storico delle adesioni e i traguardi già
+registrati restano visibili nelle statistiche.
+
+Il Master mostra il nickname quando il profilo non dispone di nome e cognome.
+Le partite digitali sono ricavate dai voti e dalla telemetria associata al
+profilo. Il conteggio delle interazioni usa le azioni già registrate nella
+telemetria delle partite e mostra un trattino quando manca quella copertura.
+Il tasso di adesione divide le disponibilità ricevute per i profili raggiunti.
+Prima di programmare un'intervista, il superadmin conferma la maggiore età
+oppure l'autorizzazione del genitore o tutore raccolta fuori dal flusso. Le
+autorizzazioni alla pubblicazione si raccolgono separatamente.
+
+| Metodo | Percorso API | Uso |
+| --- | --- | --- |
+| GET | `/fan/fan-stories` | Stato del profilo e testi versionati |
+| POST | `/fan/fan-stories` | Adesione con le versioni di informativa e testo presentate |
+| DELETE | `/fan/fan-stories` | Ritiro della disponibilità |
+| POST | `/fan/fan-stories/signals` | Esposizione, apertura e rinvio |
+| GET | `/admin/master/fan-stories` | KPI, filtri e adesioni |
+| PUT | `/admin/master/fan-stories/settings` | Stato globale |
+| PUT | `/admin/master/fan-stories/organizations/{id}` | Stato per società |
+| PATCH | `/admin/master/fan-stories/enrollments/{id}` | Stato, note e verifica editoriale |
+
+I sei eventi della campagna sono registrati in SQLite. Per inoltrarli anche
+a PostHog EU, imposta `FAN_STORIES_POSTHOG_KEY` nell'ambiente del backend con il
+token di progetto concordato e riavvia il servizio. La coda usa un UUID
+casuale per evento e invia lo slug della società. Un errore di consegna viene
+ritentato senza bloccare l'adesione. I KPI degli utenti unici sono calcolati
+in SQLite.
+
 ## Joy Volley · Arena Tifosi 3D
 
 Demo navigabile ispirata alla fotografia del palazzetto di Gioia del Colle, con

@@ -4,6 +4,7 @@ export const crmBase = '/admin/master/crm';
 export const masterSections = [
   { id: 'overview', group: 'Workspace', label: 'Panoramica', icon: 'dashboard', description: 'Metriche e strumenti per amministrare ArenaBoostX.' },
   { id: 'analytics', group: 'Workspace', label: 'Analytics', icon: 'results', description: 'Votazioni, visibilità degli sponsor e coinvolgimento del pubblico.' },
+  { id: 'fan-stories', group: 'Workspace', label: 'Fan Stories', icon: 'users', description: 'Disponibilità dei tifosi per le interviste di ArenaBoostX.' },
   { id: 'crm', group: 'Workspace', label: 'CRM', icon: 'users', description: 'Società, attività commerciali e rinnovi.' },
   { id: 'organizations', group: 'Gestione', label: 'Società sportive', icon: 'building', singular: 'società', description: 'Anagrafiche, servizi e configurazioni delle società.' },
   { id: 'clubs', group: 'Gestione', label: 'ClubHub', icon: 'globe', singular: 'ClubHub', description: 'Portali dei club, accessi amministrativi e domini.' },

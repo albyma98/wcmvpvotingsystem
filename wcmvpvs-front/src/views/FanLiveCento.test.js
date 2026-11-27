@@ -47,6 +47,7 @@ function renderHome({ state, props }) {
   app.component('MatchChatEntry', { render: () => Vue.h('button', { 'data-test': 'match-chat' }, 'Chat Live') });
   app.component('FanMerchLink', { render: () => null });
   app.component('FanMerchFeatured', { render: () => null });
+  app.component('FanStoriesEntry', { render: () => null });
   app.component('MvpPlayerCarousel', { render: () => Vue.h('div', { 'data-test': 'mvp-carousel' }) });
   app.component('FanPlayerCard', { render: () => Vue.h('span', { 'data-test': 'player-card' }) });
   return VueSSR.renderToString(app);

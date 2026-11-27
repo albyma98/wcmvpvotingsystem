@@ -178,6 +178,7 @@ func New(cfg Config) (Router, error) {
 	rt.matchdayRequests = recorder
 	rt.votingNotifications = newVotingNotificationWorker(rt)
 	rt.merchWorker = rt.startMerchWorker()
+	rt.fanStoriesAnalytics = rt.startFanStoriesAnalytics()
 	return rt, nil
 }
 
@@ -188,8 +189,9 @@ type _router struct {
 	// Use context logger if available (e.g., in requests) instead of this logger.
 	baseLogger logrus.FieldLogger
 
-	db database.AppDatabase
-	matchdayRequests *matchdayRequestRecorder
+	db                  database.AppDatabase
+	matchdayRequests    *matchdayRequestRecorder
+	fanStoriesAnalytics *fanStoriesAnalytics
 
 	VoteSecret string
 

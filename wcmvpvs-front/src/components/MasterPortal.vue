@@ -51,6 +51,7 @@
         >
           {{ tab.label }}
         </button>
+        <a class="nav-btn" href="/admin/master/new/fan-stories">Fan Stories</a>
         <button
           v-if="selectedOrganizationId && activeSection === 'organization-detail'"
           class="nav-btn"

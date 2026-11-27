@@ -2751,6 +2751,9 @@ FOREIGN KEY (team_id) REFERENCES teams(id)
 	if err = ensureFanProfileTables(db); err != nil {
 		return nil, err
 	}
+	if err = ensureFanStoriesTables(db); err != nil {
+		return nil, err
+	}
 	if err = ensureMatchChatTables(db); err != nil {
 		return nil, err
 	}

@@ -12,7 +12,7 @@ function isNewFanExperience() {
 
 function isUntrackedPage() {
   return isNewFanExperience() ||
-    (typeof window !== 'undefined' && /^\/admin\/master\/crm(?:\/|$)/.test(window.location.pathname));
+    (typeof window !== 'undefined' && /^\/admin\/master\/(?:crm|new\/fan-stories)(?:\/|$)/.test(window.location.pathname));
 }
 
 export function initPostHog() {

@@ -13,6 +13,7 @@ func (rt *_router) Handler() chi.Router {
 	registerEngagementReportRoutes(rt)
 	registerMatchdayKPIRoutes(rt)
 	registerMatchChatRoutes(rt)
+	registerFanStoriesRoutes(rt)
 	registerCRMRoutes(rt)
 	rt.router.Get("/", rt.getHelloWorld)
 	rt.router.Get("/context", rt.wrap(rt.getContextReply))

@@ -106,6 +106,7 @@ func (rt *_router) ensureEngagementReportTables() error {
 	for _, query := range []string{
 		`CREATE TABLE IF NOT EXISTS engagement_report_signals (event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE, signal_id TEXT NOT NULL, name TEXT NOT NULL, session_id TEXT NOT NULL, device_key TEXT NOT NULL, fan_id INTEGER NOT NULL DEFAULT 0, occurred_at TEXT NOT NULL, metadata TEXT NOT NULL, received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(event_id, signal_id))`,
 		`CREATE INDEX IF NOT EXISTS engagement_report_signals_event ON engagement_report_signals(event_id, occurred_at)`,
+		`CREATE INDEX IF NOT EXISTS engagement_report_signals_fan ON engagement_report_signals(fan_id, event_id) WHERE fan_id>0`,
 		matchdayQRSchema,
 		`CREATE TABLE IF NOT EXISTS engagement_report_branding (id INTEGER PRIMARY KEY CHECK(id=1), company_name TEXT NOT NULL, logo_data TEXT NOT NULL DEFAULT '')`,
 		`CREATE TABLE IF NOT EXISTS engagement_report_calculations (id TEXT PRIMARY KEY, event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE, admin_id INTEGER NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL)`,

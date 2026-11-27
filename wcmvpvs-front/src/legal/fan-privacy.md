@@ -36,7 +36,7 @@ La collocazione dell'hosting in Francia non esclude da sola trattamenti fuori da
 
 Identificativi e memorie del dispositivo consentono autenticazione, continuità della sessione, progressi da ospite e protezione dagli abusi. Il servizio registra anche eventi tecnici e di utilizzo per gestire le funzionalità e analizzarne il funzionamento. Queste informazioni non sono automaticamente anonime solo perché prive del nome del tifoso.
 
-Le statistiche dell'esperienza /new sono gestite internamente al servizio e non vengono inoltrate a PostHog. Comprendono accessi e ritorni alla stessa partita nella sessione della scheda, tempi di utilizzo e di attività, aperture dei pannelli, voti e cambi MVP, giochi e risultati, monete, interazioni con sponsor, shop, feedback e visualizzazione del biglietto.
+Le statistiche delle partite nell'esperienza /new sono gestite internamente al servizio. ABX Fan Stories ha una propria informativa, accessibile prima dell’adesione, che descrive gli eventi della campagna eventualmente inviati a PostHog EU. Comprendono accessi e ritorni alla stessa partita nella sessione della scheda, tempi di utilizzo e di attività, aperture dei pannelli, voti e cambi MVP, giochi e risultati, monete, interazioni con sponsor, shop, feedback e visualizzazione del biglietto.
 
 Le misurazioni interne utilizzano riferimenti alla società, alla partita e alla sessione, identificativi tecnici del dispositivo e, quando disponibile, il profilo verificato. I metadati delle azioni escludono numero di telefono, codice OTP, nickname, contenuti dei moduli, commenti liberi, codice del biglietto, QR e token di accesso. Le sessioni dello schermo non vengono registrate.
 

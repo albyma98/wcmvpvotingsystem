@@ -20,7 +20,7 @@
             <button ref="walletEl" class="wallet" :class="{ 'wallet-pulse': walletPulse }" type="button" :aria-label="`Apri wallet e movimenti, ${totalCoins} monete`" @click="openHomeAction('wallet')">
               <span class="coin" aria-hidden="true"></span> <span>{{ totalCoins }}</span>
             </button>
-            <button class="profile-btn" type="button" :aria-label="isRegistered ? 'Profilo tifoso' : 'Accedi o crea il profilo tifoso'" @click="openHomeAction('profile')">
+            <button ref="fanStoriesFocusFallback" class="profile-btn" type="button" :aria-label="isRegistered ? 'Profilo tifoso' : 'Accedi o crea il profilo tifoso'" @click="openHomeAction('profile')">
               <FanAvatar v-if="isRegistered" :name="profileNickname" :framed="equippedFrame === 'club_frame'" :size="40" />
               <span v-else class="guest-avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></span>
             </button>
@@ -96,6 +96,10 @@
             </FanMerchLink>
           </div>
           <FanMerchFeatured v-if="featuredMerch" :product="featuredMerch" @open="openMerchShop" />
+
+          <FanStoriesEntry :slug="organizationSlug" :registered="isRegistered"
+            :visible="presentationReady && !isHomeLoading && !activeSheet && !activeGameId && !isRegistrationOpen && !homeVoteFlight"
+            :profile-host="fanStoriesProfileHost" :focus-fallback="fanStoriesFocusFallback" />
 
           <Transition name="home-slot" mode="out-in" @after-enter="onFeedbackThanksEntered">
             <section v-if="hasFeedbackSurvey && !hasSubmittedFeedback" key="inline-feedback" :ref="observeFeedbackInvitation" class="feedback-cta feedback-inline" aria-labelledby="inline-feedback-title" :aria-busy="feedbackSaving">
@@ -522,6 +526,7 @@
               </div>
               <p v-if="nicknameError" class="nick-msg error" role="alert">{{ nicknameError }}</p>
               <p v-else-if="nicknameSuccess" class="nick-msg ok" role="status">{{ nicknameSuccess }}</p>
+              <div v-if="isRegistered" ref="fanStoriesProfileHost" class="fan-stories-profile-host"></div>
               <button v-if="!isRegistered" class="profile-signin" type="button" @click="openRegistration()">
                 <span><strong>Accedi o crea il tuo profilo</strong><small>Conserva monete, punti e collezione</small></span>
                 <span aria-hidden="true">→</span>
@@ -715,6 +720,7 @@ import FanMvpCelebration from '../components/FanMvpCelebration.vue';
 import FanMvpVoteFlight from '../components/FanMvpVoteFlight.vue';
 import FanCollectionPanel from '../components/FanCollectionPanel.vue';
 import FanAvatar from '../components/FanAvatar.vue';
+import FanStoriesEntry from '../components/FanStoriesEntry.vue';
 import FanMatchCard from '../components/FanMatchCard.vue';
 import FanMerchLink from '../merch/FanMerchLink.vue';
 import FanMerchFeatured from '../merch/FanMerchFeatured.vue';
@@ -762,6 +768,7 @@ stopPostHogForNewExperience();
 
 const props = defineProps({
   initialDataReady: { type: Boolean, default: true },
+  presentationReady: { type: Boolean, default: true },
   organizationSlug: { type: String, default: '' },
   eventId: { type: Number, default: 0 },
   teamName: { type: String, default: 'TEAM' },
@@ -930,6 +937,8 @@ const activeSheet = ref('');
 const platformInfoTriggerRef = ref(null);
 const platformInfoRef = ref(null);
 const profileBodyEl = ref(null);
+const fanStoriesProfileHost = ref(null);
+const fanStoriesFocusFallback = ref(null);
 const lotteryTicketEl = ref(null);
 const activeGameId = ref(null);
 const hasSubmittedFeedback = ref(false);
@@ -1671,7 +1680,6 @@ function formatWalletDate(value) {
 }
 
 async function loadFanProfile() {
-  if (!props.eventId) return;
   const eventId = props.eventId;
   const scope = walletScope();
   const revision = walletRevision;
@@ -3739,6 +3747,7 @@ watch(
 .profile-economy-hint { margin: 8px 2px 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .profile-body { gap: 10px; overscroll-behavior-y: contain; }
 .profile-body > * { flex-shrink: 0; }
+.fan-stories-profile-host:empty { display: none; }
 .profile-edit { margin-left: auto; min-height: 32px; padding: 4px 0 4px 8px; border: 0; background: transparent; color: var(--red-text); font: inherit; font-size: 10px; font-weight: 750; cursor: pointer; }
 .profile-signin { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; width: 100%; min-height: 62px; padding: 12px 14px; border: 0; border-radius: 13px; background: var(--red); color: var(--on-primary, #fff); font-family: inherit; text-align: left; cursor: pointer; }
 .profile-signin > span:first-child { min-width: 0; }
