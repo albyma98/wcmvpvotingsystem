@@ -1,0 +1,12 @@
+**
+!go.mod
+!go.sum
+!Dockerfile
+!cmd/
+!cmd/**
+!internal/
+!internal/**
+**/.env*
+**/*.db*
+**/*.sqlite*
+**/founder.local.json
