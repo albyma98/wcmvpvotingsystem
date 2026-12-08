@@ -1,0 +1,17 @@
+services:
+  caddy:
+    environment:
+      ABX_MOBILE_ACCESS_HOST: ${ABX_MOBILE_ACCESS_HOST:?set the mobile access hostname}
+    volumes:
+      - type: bind
+        source: /srv/abx-mobile-access/socket
+        target: /access-socket
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /srv/abx-mobile-access/routes
+        target: /etc/caddy/abx-mobile-access
+        read_only: true
+        bind:
+          create_host_path: false

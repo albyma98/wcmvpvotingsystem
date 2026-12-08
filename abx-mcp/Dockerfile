@@ -29,6 +29,14 @@ RUN go build -mod=readonly -trimpath -o /out/abx-nightly-snapshot ./cmd/abx-nigh
 FROM scratch AS nightly-snapshot
 COPY --from=nightly-snapshot-build /out/abx-nightly-snapshot /abx-nightly-snapshot
 
+FROM build AS mobile-access-build
+RUN go build -mod=readonly -trimpath -o /out/abx-mobile-access ./cmd/abx-mobile-access
+
+FROM scratch AS mobile-access
+COPY --from=mobile-access-build /out/abx-mobile-access /abx-mobile-access
+USER 65532:65532
+ENTRYPOINT ["/abx-mobile-access"]
+
 FROM scratch AS mcp
 COPY --from=build /out/abx-mcp /abx-mcp
 USER 65532:65532

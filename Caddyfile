@@ -74,3 +74,5 @@ http:// {
 
 # Optional dedicated host for the synthetic MCP pilot.
 import /etc/caddy/abx-mobile-pilot/*.caddy
+
+import /etc/caddy/abx-mobile-access/*.caddy

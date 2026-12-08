@@ -27,19 +27,30 @@ var publicHost = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0
 
 func ValidHost(host string) bool { return len(host) <= 253 && publicHost.MatchString(host) }
 
+const ResourceMetadataPath = "/.well-known/oauth-protected-resource/mcp"
+
 type endpoint struct {
-	host, credentials string
-	audit             *log.Logger
-	preAuth           *rate.Limiter
-	founder           *rate.Limiter
-	overloadAudit     *rate.Limiter
-	inFlight          chan struct{}
-	next              http.Handler
+	host, challenge string
+	authorize       func(*http.Request) bool
+	discovery       http.Handler
+	audit           *log.Logger
+	preAuth         *rate.Limiter
+	founder         *rate.Limiter
+	overloadAudit   *rate.Limiter
+	inFlight        chan struct{}
+	next            http.Handler
 }
 
 func newEndpoint(host, credentials string, audit *log.Logger, next http.Handler) *endpoint {
+	return NewProtectedEndpoint(host, `Bearer realm="abx-mobile-pilot"`, func(r *http.Request) bool {
+		return bearerAllowed(credentials, r.Header.Values("Authorization"), time.Now())
+	}, nil, audit, next)
+}
+
+// NewProtectedEndpoint applies the same admission controls to both mobile services.
+func NewProtectedEndpoint(host, challenge string, authorize func(*http.Request) bool, discovery http.Handler, audit *log.Logger, next http.Handler) *endpoint {
 	return &endpoint{
-		host: host, credentials: credentials, audit: audit,
+		host: host, challenge: challenge, authorize: authorize, discovery: discovery, audit: audit,
 		preAuth: rate.NewLimiter(2, 24), founder: rate.NewLimiter(1, 12),
 		overloadAudit: rate.NewLimiter(1, 1),
 		inFlight:      make(chan struct{}, 4), next: next,
@@ -55,7 +66,11 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if outcome == "overloaded" && !e.overloadAudit.Allow() {
 			return
 		}
-		e.audit.Printf("component=mobile_pilot outcome=%s duration_ms=%d", outcome, time.Since(start).Milliseconds())
+		component := "mobile_pilot"
+		if e.discovery != nil {
+			component = "mobile_access"
+		}
+		e.audit.Printf("component=%s outcome=%s duration_ms=%d", component, outcome, time.Since(start).Milliseconds())
 	}()
 
 	if !e.preAuth.Allow() {
@@ -63,8 +78,10 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		retry(w, http.StatusTooManyRequests)
 		return
 	}
+	path := r.URL.EscapedPath()
+	discovery := e.discovery != nil && path == ResourceMetadataPath
 	if (!strings.EqualFold(r.Host, e.host) && !strings.EqualFold(r.Host, e.host+":443")) ||
-		r.URL.EscapedPath() != "/mcp" || r.URL.ForceQuery || r.URL.RawQuery != "" {
+		(path != "/mcp" && !discovery) || r.URL.ForceQuery || r.URL.RawQuery != "" {
 		outcome = "route_rejected"
 		http.NotFound(w, r)
 		return
@@ -76,9 +93,14 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
-	if !bearerAllowed(e.credentials, r.Header.Values("Authorization"), time.Now()) {
+	if discovery {
+		outcome = "discovery"
+		e.discovery.ServeHTTP(w, r)
+		return
+	}
+	if !e.authorize(r) {
 		outcome = "unauthorized"
-		w.Header().Set("WWW-Authenticate", `Bearer realm="abx-mobile-pilot"`)
+		w.Header().Set("WWW-Authenticate", e.challenge)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -128,6 +150,19 @@ func Serve(ctx context.Context, socket, host, credentials string, audit *log.Log
 	if !ValidHost(host) {
 		return errors.New("invalid pilot hostname")
 	}
+	return ServeUnix(ctx, socket, newEndpoint(host, credentials, audit, Streamable(server)))
+}
+
+func Streamable(server *mcp.Server) http.Handler {
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
+		Stateless:                    true,
+		JSONResponse:                 true,
+		MaxRequestBodyBytes:          maxRequestBytes,
+		PropagateRequestCancellation: true,
+	})
+}
+
+func ServeUnix(ctx context.Context, socket string, handler http.Handler) error {
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
 		return err
@@ -136,15 +171,9 @@ func Serve(ctx context.Context, socket, host, credentials string, audit *log.Log
 	if err := os.Chmod(socket, 0o660); err != nil {
 		return err
 	}
-	next := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
-		Stateless:                    true,
-		JSONResponse:                 true,
-		MaxRequestBodyBytes:          maxRequestBytes,
-		PropagateRequestCancellation: true,
-	})
 	var connections atomic.Int32
 	httpServer := &http.Server{
-		Handler:           newEndpoint(host, credentials, audit, next),
+		Handler:           handler,
 		ReadHeaderTimeout: 2 * time.Second,
 		ReadTimeout:       4 * time.Second,
 		WriteTimeout:      8 * time.Second,

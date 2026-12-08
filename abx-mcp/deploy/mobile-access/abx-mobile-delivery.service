@@ -1,0 +1,15 @@
+[Unit]
+Description=Deliver the approved snapshot and Auth0 public keys to ArenaBoostX Mobile Access
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/abx-mobile-access/delivery.env
+ExecStart=/usr/bin/flock -n /srv/abx-mobile-access/delivery.lock /opt/abx-mcp/deliver-mobile-snapshot
+TimeoutStartSec=2min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/run/docker.sock -/run/podman/podman.sock
+ReadWritePaths=/srv/abx-mobile-access

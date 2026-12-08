@@ -1,0 +1,61 @@
+#!/bin/bash
+set -euo pipefail
+
+source_root=/var/lib/abx-nightly-snapshot/published
+root=/srv/abx-mobile-access
+destination=$root/snapshots
+version=$(readlink "$source_root/latest")
+if [[ ! $version =~ ^[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]]; then
+  echo 'Invalid published snapshot pointer' >&2
+  exit 1
+fi
+if [[ ! ${ABX_AUTH0_HOST:-} =~ ^[a-z0-9][a-z0-9.-]*\.auth0\.com$ ]]; then
+  echo 'Invalid Auth0 hostname' >&2
+  exit 1
+fi
+
+stage=$(mktemp -d "$root/.delivery.XXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+
+source_dir=$source_root/$version
+for file in manifest.json arenaboostx.sqlite; do
+  if [[ ! -f $source_dir/$file || -L $source_dir/$file || -L $source_dir ]]; then
+    echo 'Published snapshot file unavailable' >&2
+    exit 1
+  fi
+done
+expected=$(sed -nE 's/.*"sha256":"([0-9a-f]{64})".*/\1/p' "$source_dir/manifest.json")
+if [[ ! $expected =~ ^[0-9a-f]{64}$ ]] ||
+   ! (cd "$source_dir" && printf '%s  arenaboostx.sqlite\n' "$expected" | sha256sum --status -c -); then
+  echo 'Published snapshot checksum invalid' >&2
+  exit 1
+fi
+
+if [[ -e $destination/$version || -L $destination/$version ]]; then
+  if [[ ! -d $destination/$version || -L $destination/$version ]] ||
+     ! cmp -s "$source_dir/manifest.json" "$destination/$version/manifest.json" ||
+     ! cmp -s "$source_dir/arenaboostx.sqlite" "$destination/$version/arenaboostx.sqlite"; then
+    echo 'Existing delivery differs from published snapshot' >&2
+    exit 1
+  fi
+else
+  install -d -o root -g 65532 -m 0750 "$stage/snapshot"
+  install -o root -g 65532 -m 0440 \
+    "$source_dir/manifest.json" "$source_dir/arenaboostx.sqlite" "$stage/snapshot/"
+  mv -T -- "$stage/snapshot" "$destination/$version"
+fi
+
+ln -s -- "$version" "$stage/latest"
+mv -Tf -- "$stage/latest" "$destination/latest"
+
+if curl --disable --fail --silent --show-error --proto '=https' --max-time 12 \
+  --max-filesize 65536 "https://$ABX_AUTH0_HOST/.well-known/jwks.json" -o "$stage/jwks.download"; then
+  # The MCP service independently parses the key set and checks every signature.
+  install -o root -g 65532 -m 0440 "$stage/jwks.download" "$stage/jwks.json"
+  mv -Tf -- "$stage/jwks.json" "$root/auth/jwks.json"
+else
+  echo 'Auth0 key download failed. Previous keys kept.' >&2
+  test -s "$root/auth/jwks.json"
+fi
+
+echo 'Mobile Access snapshot delivered'

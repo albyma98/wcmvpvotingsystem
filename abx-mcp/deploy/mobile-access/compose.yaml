@@ -1,0 +1,45 @@
+name: abx-mobile-access
+
+services:
+  access:
+    build:
+      context: ../..
+      target: mobile-access
+    image: arenaboostx-mcp:mobile-access
+    command: ["-host", "${ABX_MOBILE_ACCESS_HOST:?set the mobile access hostname}"]
+    user: "65532:65532"
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 0.25
+    mem_limit: 128m
+    pids_limit: 64
+    environment:
+      GOMEMLIMIT: 96MiB
+      GOMAXPROCS: "1"
+    stop_grace_period: 8s
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "2m"
+        max-file: "3"
+    volumes:
+      - type: bind
+        source: /srv/abx-mobile-access/socket
+        target: /access-socket
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /srv/abx-mobile-access/auth
+        target: /access-auth
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /srv/abx-mobile-access/snapshots
+        target: /access-snapshots
+        read_only: true
+        bind:
+          create_host_path: false

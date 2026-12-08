@@ -105,6 +105,10 @@ La prova con i Custom Connectors di Claude usa un servizio HTTP separato e uno s
 
 Il publisher separato prepara una copia minimizzata ogni giorno alle 23:00. [Installazione, perimetro e verifica](deploy/nightly-snapshot/README.md)
 
+## Mobile Access con Auth0
+
+Il servizio dedicato espone gli snapshot giornalieri al solo account founder autorizzato. [Configurazione e verifica Auth0](deploy/mobile-access/README.md)
+
 ## Contratti della Fase 1
 
 | Tool | Input | Dati restituiti |

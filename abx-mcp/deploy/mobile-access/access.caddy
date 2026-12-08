@@ -1,0 +1,24 @@
+http://{$ABX_MOBILE_ACCESS_HOST} {
+	respond 404
+}
+
+{$ABX_MOBILE_ACCESS_HOST} {
+	@access {
+		path /mcp /.well-known/oauth-protected-resource/mcp
+		not expression {http.request.uri}.contains("?")
+	}
+	handle @access {
+		reverse_proxy unix//access-socket/mcp.sock {
+			transport http {
+				dial_timeout 1s
+				response_header_timeout 6s
+			}
+		}
+	}
+	handle {
+		respond 404
+	}
+	handle_errors {
+		respond "Mobile Access unavailable" {err.status_code}
+	}
+}
