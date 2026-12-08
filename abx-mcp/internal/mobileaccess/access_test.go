@@ -14,7 +14,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -22,7 +24,9 @@ import (
 
 	"github.com/albyma98/wcmvpvotingsystem/abx-mcp/internal/founder"
 	"github.com/albyma98/wcmvpvotingsystem/abx-mcp/internal/mobilepilot"
+	"github.com/albyma98/wcmvpvotingsystem/abx-mcp/internal/snapshot"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const host = "mcp.example.test"
@@ -132,7 +136,14 @@ func TestAuth0FounderToken(t *testing.T) {
 
 func publishFixture(t *testing.T, root, version string, corrupt bool) {
 	t.Helper()
-	if err := mobilepilot.BuildSnapshot(t.Context(), filepath.Join(root, version)); err != nil {
+	fixture := filepath.Join(t.TempDir(), "synthetic")
+	if err := mobilepilot.BuildSnapshot(t.Context(), fixture); err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshot.CreateWithMetadata(t.Context(), filepath.Join(fixture, "arenaboostx.sqlite"),
+		filepath.Join(root, version), nil, snapshot.Metadata{
+			Profile: snapshot.Analytics, AnalyticsSchema: snapshot.AnalyticsVersion,
+		}); err != nil {
 		t.Fatal(err)
 	}
 	if corrupt {
@@ -256,4 +267,76 @@ func TestOAuthDiscoveryAndStreamableHTTP(t *testing.T) {
 	if err != nil || resp.StatusCode != 200 || !bytes.Contains(result, []byte(`"name":"Club Sintetico Pilot"`)) {
 		t.Fatalf("OAuth authenticated tool failed: %s (%v)", result, err)
 	}
+	t.Run("analytics_transport_parity", func(t *testing.T) {
+		binary := os.Getenv("ABX_STDIO_TEST_BINARY")
+		if binary == "" {
+			t.Skip("set ABX_STDIO_TEST_BINARY to a local abx-mcp build")
+		}
+		cfg := filepath.Join(dir, "test-config.json")
+		config, err := json.Marshal(fixtureConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cfg, config, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		remote := mcp.NewClient(&mcp.Implementation{Name: "parity-test", Version: "1"}, nil)
+		stdio, err := remote.Connect(t.Context(), &mcp.CommandTransport{
+			Command: exec.Command(binary, "-snapshot", filepath.Join(dir, "20261208T220000Z-1"), "-config", cfg),
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stdio.Close()
+		period := map[string]string{"from": "2025-03-01", "to": "2025-04-01"}
+		tools := []*mcp.CallToolParams{
+			{Name: "get_matchday_kpis", Arguments: map[string]any{"org_id": 1, "event_id": 101}},
+			{Name: "get_report_coverage", Arguments: map[string]any{"org_id": 1, "periodo": period}},
+			{Name: "get_metric_series", Arguments: map[string]any{"org_id": 1, "periodo": period,
+				"metric_codes": []string{"mvp.ballots", "acquisition.managed_qr_conversion"}, "grain": "month"}},
+		}
+		for i, tool := range tools {
+			local, err := stdio.CallTool(t.Context(), tool)
+			if err != nil || local.IsError {
+				t.Fatalf("stdio %s: %v", tool.Name, err)
+			}
+			params, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": i + 2, "method": "tools/call", "params": tool})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/mcp", bytes.NewReader(params))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header = resp.Request.Header.Clone()
+			reply, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var body struct {
+				Result struct {
+					Structured map[string]any `json:"structuredContent"`
+					IsError    bool           `json:"isError"`
+				} `json:"result"`
+			}
+			err = json.NewDecoder(reply.Body).Decode(&body)
+			reply.Body.Close()
+			if err != nil || reply.StatusCode != http.StatusOK || body.Result.IsError || body.Result.Structured == nil {
+				t.Fatalf("HTTP %s: status=%d err=%v", tool.Name, reply.StatusCode, err)
+			}
+			raw, err := json.Marshal(local.StructuredContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want map[string]any
+			if err := json.Unmarshal(raw, &want); err != nil {
+				t.Fatal(err)
+			}
+			delete(want, "read_at")
+			delete(body.Result.Structured, "read_at")
+			if !reflect.DeepEqual(want, body.Result.Structured) || want["snapshot_generation_id"] == "" {
+				t.Fatalf("structured reply differs across transports for %s", tool.Name)
+			}
+		}
+	})
 }

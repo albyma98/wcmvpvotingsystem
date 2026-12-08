@@ -1,6 +1,6 @@
 # ArenaBoostX · Level 1.5a Mobile Pilot
 
-Il pilot espone i sei tool Level 1 a Claude via MCP Streamable HTTP. Il servizio usa una fixture sintetica inclusa nell'immagine, un account Claude individuale e una chiave Bearer temporanea. Le connessioni arrivano dall'infrastruttura Anthropic su HTTPS 443 anche quando l'utente usa Claude su iPhone. La procedura richiede un deploy autorizzato su un host Linux sempre acceso. [Custom Connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) · [Autenticazione Claude](https://claude.com/docs/connectors/building/authentication)
+Il pilot espone il catalogo condiviso, compresi i tre tool Level 2A, via MCP Streamable HTTP. L’immagine materializza Analytics v2 esclusivamente dalla fixture sintetica incorporata. Il lettore verifica il profilo sintetico e il relativo schema. Il pilot usa un account Claude individuale e una chiave Bearer temporanea. Le connessioni arrivano dall'infrastruttura Anthropic su HTTPS 443 anche quando l'utente usa Claude su iPhone. La procedura richiede un deploy autorizzato su un host Linux sempre acceso. [Custom Connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) · [Autenticazione Claude](https://claude.com/docs/connectors/building/authentication)
 
 ## Decisioni e limiti
 

@@ -167,6 +167,9 @@ func (s *Store) referenceTime() time.Time {
 	if s.manifest.SourceAsOf != nil {
 		return *s.manifest.SourceAsOf
 	}
+	if s.manifest.AcquiredFrom != nil {
+		return *s.manifest.AcquiredFrom
+	}
 	return s.manifest.CapturedFrom
 }
 

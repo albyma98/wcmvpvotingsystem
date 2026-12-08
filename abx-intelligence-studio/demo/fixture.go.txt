@@ -1,0 +1,125 @@
+// Compiled by demo/run.mjs as an overlay of the local Pilot command.
+// It only writes generated rows into a fresh temporary database.
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/albyma98/wcmvpvotingsystem/abx-mcp/internal/founder"
+	"github.com/albyma98/wcmvpvotingsystem/abx-mcp/internal/snapshot"
+)
+
+func main() {
+	work := flag.String("work", "", "empty local demo workspace")
+	schema := flag.String("schema", "", "synthetic schema materialized from the Pilot fixture")
+	flag.Parse()
+	if *work == "" || *schema == "" || flag.NArg() != 0 {
+		flag.Usage()
+		os.Exit(2)
+	}
+	ddl, err := os.ReadFile(*schema)
+	check(err)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	config := founder.Config{
+		Organizations: map[int64]founder.OrgLabel{
+			1: {Name: "Albatros Volley", Slug: "albatros-volley"},
+			2: {Name: "Aurora Basket", Slug: "aurora-basket"},
+		},
+		Teams: map[int64]string{11: "Albatros", 12: "Onde Volley", 21: "Aurora", 22: "Comete Basket"},
+	}
+	configJSON, err := json.Marshal(config)
+	check(err)
+	check(os.WriteFile(filepath.Join(*work, "scope.json"), configJSON, 0600))
+	source := filepath.Join(*work, "source-created-for-demo.sqlite")
+	file, err := os.OpenFile(source, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	check(err)
+	check(file.Close())
+	db, err := sql.Open("sqlite", source)
+	check(err)
+	tx, err := db.BeginTx(ctx, nil)
+	check(err)
+	exec := func(statement string, args ...any) {
+		_, err := tx.ExecContext(ctx, statement, args...)
+		check(err)
+	}
+	exec(string(ddl))
+	for org := 1; org <= 3; org++ {
+		sport := "Pallavolo"
+		if org == 2 {
+			sport = "Pallacanestro"
+		}
+		exec("INSERT INTO organizations VALUES (?, ?, ?, 1, 0, NULL)", org, fmt.Sprint("synthetic-", org), sport)
+		exec("INSERT INTO players VALUES (?, ?, ?)", org, org*10+1, org)
+		for idx := 0; idx < 24; idx++ {
+			event := org*1000 + idx
+			start := time.Date(2025, time.Month(idx/3+1), 3+7*(idx%3), 18, 0, 0, 0, time.UTC)
+			stamp := start.Format(time.RFC3339)
+			exec("INSERT INTO events VALUES (?, ?, 'match', ?, ?, ?, 0, 1, 1, 0)", event, org, stamp, org*10+1, org*10+2)
+			ballots, registrations := 48+idx%8*4+(org-1)*12, 16+idx%5
+			openings, arrivals := 50+idx%7*10+(org-1)*20, 25+idx%6*5+(org-1)*4
+			if idx == 11 {
+				ballots, registrations, openings, arrivals = 6, 3, 21, 17
+			}
+			for i := 1; i <= ballots; i++ {
+				profile := event*100 + i
+				if idx%6 == 2 && i == ballots {
+					exec("INSERT INTO votes VALUES (?, ?, 0)", event, org)
+					continue
+				}
+				exec("INSERT INTO votes VALUES (?, ?, ?)", event, org, profile)
+				exec("INSERT INTO fan_profiles VALUES (?, ?, 0)", profile, org)
+				if i <= registrations {
+					exec("INSERT INTO fan_matchday_registrations VALUES (?, ?, ?)", profile, org, event)
+				}
+			}
+			if idx != 14 {
+				for i := 0; i < openings; i++ {
+					var landed any
+					if i < arrivals {
+						landed = stamp
+					}
+					exec("INSERT INTO matchday_qr_arrivals VALUES (?, ?, ?)", org, event, landed)
+				}
+			}
+			for i := 0; i < 12; i++ {
+				browser := fmt.Sprintf("synthetic-browser-%d", i)
+				exec("INSERT INTO page_engagements VALUES (?, ?, ?)", event, browser, 30+idx%5+i)
+				if idx%6 != 2 && idx != 11 {
+					exec("INSERT INTO engagement_report_signals VALUES (?, 'active_time', ?, 'synthetic-session', ?, ?)", event, browser, start.Add(15*time.Second).Format(time.RFC3339), fmt.Sprintf(`{"seconds":%d}`, 12+idx%4))
+				}
+			}
+			if idx%6 != 2 {
+				exec(`INSERT INTO engagement_report_signals VALUES (?, 'page_view', 'synthetic-browser-1', 'synthetic-session', ?, '{"entry_channel":"arena"}')`, event, stamp)
+			}
+			if idx%4 == 0 {
+				payload := fmt.Sprintf(`{"schema_version":3,"event":{"id":%d},"recipient":{"id":"executive"},"kpis":[{"id":"visitors","unit":"count","value":82,"source":"operational"}]}`, event)
+				exec("INSERT INTO engagement_report_snapshots VALUES (?, ?, ?, ?)", event, event, start.Add(16*time.Hour).Format(time.RFC3339), payload)
+			}
+		}
+	}
+	check(tx.Commit())
+	check(db.Close())
+	asOf := time.Date(2025, 9, 1, 0, 0, 0, 0, time.UTC)
+	backup := filepath.Join(*work, "source-backup")
+	check(snapshot.Create(ctx, source, backup, &asOf))
+	projection := filepath.Join(*work, "derived.sqlite")
+	check(founder.ProjectMobileSnapshot(ctx, backup, projection, config))
+	check(snapshot.CreateWithMetadata(ctx, projection, filepath.Join(*work, "snapshot"), &asOf, snapshot.Metadata{
+		Profile: snapshot.Synthetic, AnalyticsSchema: snapshot.AnalyticsVersion,
+	}))
+}
+
+func check(err error) {
+	if err != nil {
+		log.Fatal(err)
+	}
+}

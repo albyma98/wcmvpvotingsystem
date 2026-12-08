@@ -18,17 +18,29 @@ import (
 )
 
 var columns = map[string][]string{
-	"organizations":               strings.Fields("id slug sport is_active bar_enabled arena_id"),
-	"events":                      strings.Fields("id organization_id type team1_id team2_id start_datetime is_active is_concluded votes_closed show_reaction_test show_selfie show_vote_trend show_feedback_survey show_pre_vote_sponsors show_pre_vote_bottom_sponsors show_vote_counter show_lottery_ticket show_branded_game"),
-	"votes":                       {"event_id", "player_id"},
-	"players":                     {"id", "team_id", "organization_id"},
-	"engagement_report_signals":   {"event_id"},
-	"engagement_report_snapshots": {"event_id", "id", "approved_at", "payload"},
-	"event_feedback":              {"event_id"},
-	"fan_wallet_movements":        {"event_id", "organization_id"},
-	"tracking_events":             {"event_id", "organization_id"},
-	"page_engagements":            {"event_id"},
-	"matchday_api_requests":       {"event_id"},
+	"organizations":                 strings.Fields("id slug sport is_active bar_enabled arena_id"),
+	"events":                        strings.Fields("id organization_id type team1_id team2_id start_datetime is_active is_concluded votes_closed show_reaction_test show_selfie show_vote_trend show_feedback_survey show_pre_vote_sponsors show_pre_vote_bottom_sponsors show_vote_counter show_lottery_ticket show_branded_game"),
+	"votes":                         {"event_id", "player_id"},
+	"players":                       {"id", "team_id", "organization_id"},
+	"engagement_report_signals":     {"event_id"},
+	"engagement_report_snapshots":   {"event_id", "id", "approved_at", "payload"},
+	"event_feedback":                {"event_id"},
+	"fan_wallet_movements":          {"event_id", "organization_id"},
+	"tracking_events":               {"event_id", "organization_id"},
+	"page_engagements":              {"event_id"},
+	"matchday_api_requests":         {"event_id"},
+	"analytics_generation_metadata": {"schema_version", "registry_version"},
+	"analytics_event_facts":         {"event_id", "org_id", "code", "status", "reason", "value", "numerator", "denominator"},
+	"analytics_report_coverage":     {"event_id", "org_id", "profile", "status", "schema_version", "metric_count"},
+}
+
+var publisherColumns = map[string][]string{
+	"matchday_qr_arrivals":       {"organization_id", "event_id", "landed_at"},
+	"page_engagements":           {"device_id", "duration_seconds"},
+	"votes":                      {"user_id"},
+	"fan_profiles":               {"id", "organization_id", "registration_pending"},
+	"fan_matchday_registrations": {"fan_id", "organization_id", "event_id"},
+	"engagement_report_signals":  {"name", "metadata", "device_key", "session_id", "occurred_at"},
 }
 
 func authorize(action sqlite.AuthorizerActionCode, a, b, database, origin string) sqlite.AuthorizerReturnCode {
@@ -41,6 +53,10 @@ func authorize(action sqlite.AuthorizerActionCode, a, b, database, origin string
 	case sqlite.AuthSelect:
 		return sqlite.AuthorizerOK
 	case sqlite.AuthRead:
+		if database == "main" && (a == "sqlite_master" || a == "sqlite_schema") &&
+			(b == "type" || b == "name" || b == "tbl_name") {
+			return sqlite.AuthorizerOK
+		}
 		// For a PK-only optimization SQLite can report a table read with
 		// neither a schema nor a column. Named column reads must target main.
 		if permitted := columns[a]; permitted != nil &&
@@ -48,7 +64,8 @@ func authorize(action sqlite.AuthorizerActionCode, a, b, database, origin string
 			return sqlite.AuthorizerOK
 		}
 	case sqlite.AuthPragma:
-		if (a == "table_info" && columns[b] != nil) || (a == "schema_version" && b == "") {
+		if ((a == "table_info" || a == "table_xinfo") && columns[b] != nil) ||
+			((a == "schema_version" || a == "table_list") && b == "") {
 			return sqlite.AuthorizerOK
 		}
 	case sqlite.AuthFunction:
@@ -60,16 +77,49 @@ func authorize(action sqlite.AuthorizerActionCode, a, b, database, origin string
 	return sqlite.AuthorizerDeny
 }
 
+func authorizePublisher(action sqlite.AuthorizerActionCode, a, b, database, origin string) sqlite.AuthorizerReturnCode {
+	if origin == "" {
+		if action == sqlite.AuthRead && database == "main" && slices.Contains(publisherColumns[a], b) {
+			return sqlite.AuthorizerOK
+		}
+		if action == sqlite.AuthPragma && a == "table_info" && publisherColumns[b] != nil {
+			return sqlite.AuthorizerOK
+		}
+	}
+	return authorize(action, a, b, database, origin)
+}
+
 type Store struct {
-	db       *sql.DB
-	manifest snapshot.Manifest
-	version  int
-	config   Config
-	cols     map[string]map[string]bool
-	rome     *time.Location
+	db                *sql.DB
+	manifest          snapshot.Manifest
+	version           int
+	config            Config
+	cols              map[string]map[string]bool
+	rome              *time.Location
+	generation        string
+	analyticsRegistry string
 }
 
 func Open(ctx context.Context, dir string, config Config) (*Store, error) {
+	return openStore(ctx, dir, config, false, nil)
+}
+
+// OpenHTTP requires an explicitly typed snapshot with the permitted physical schema.
+func OpenHTTP(ctx context.Context, dir string, config Config, profiles ...snapshot.Profile) (*Store, error) {
+	if len(profiles) == 0 {
+		return nil, errors.New("HTTP snapshot profile is required")
+	}
+	for _, profile := range profiles {
+		switch profile {
+		case snapshot.Analytics, snapshot.Synthetic, snapshot.MobileMinimized:
+		default:
+			return nil, errors.New("unsafe HTTP snapshot profile")
+		}
+	}
+	return openStore(ctx, dir, config, false, profiles)
+}
+
+func openStore(ctx context.Context, dir string, config Config, publisher bool, required []snapshot.Profile) (*Store, error) {
 	if err := config.validate(); err != nil {
 		return nil, err
 	}
@@ -77,25 +127,46 @@ func Open(ctx context.Context, dir string, config Config) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, manifest, err := snapshot.Open(ctx, dir, authorize)
+	reader := authorize
+	if publisher {
+		reader = authorizePublisher
+	}
+	db, manifest, err := snapshot.Open(ctx, dir, reader, required...)
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, manifest: manifest, config: config, rome: rome, cols: make(map[string]map[string]bool)}
-	if err := s.inspectSchema(ctx); err != nil {
+	profile := manifest.SnapshotProfile()
+	s := &Store{db: db, manifest: manifest, config: config, rome: rome,
+		cols: make(map[string]map[string]bool), generation: manifest.GenerationID()}
+	if err := s.inspectSchema(ctx, publisher); err != nil {
 		db.Close()
 		return nil, err
+	}
+	if profile == snapshot.Analytics || profile == snapshot.Synthetic || profile == snapshot.MobileMinimized {
+		if err := s.validateMinimizedSchema(ctx); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 	return s, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
 
-func (s *Store) inspectSchema(ctx context.Context) error {
+func (s *Store) inspectSchema(ctx context.Context, publisher bool) error {
 	if err := s.db.QueryRowContext(ctx, "PRAGMA schema_version").Scan(&s.version); err != nil {
 		return err
 	}
+	tables := make(map[string]bool)
 	for table := range columns {
+		tables[table] = true
+	}
+	if publisher {
+		for table := range publisherColumns {
+			tables[table] = true
+		}
+	}
+	for table := range tables {
 		rows, err := s.db.QueryContext(ctx, "PRAGMA table_info("+table+")") // Table names are fixed above.
 		if err != nil {
 			return err

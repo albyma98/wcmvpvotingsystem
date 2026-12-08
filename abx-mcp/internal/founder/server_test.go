@@ -2,7 +2,9 @@ package founder
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -83,6 +85,42 @@ func call(t *testing.T, session *mcp.ClientSession, tool string, args any) testR
 	return reply
 }
 
+func TestToolDeadlineAndResultBudget(t *testing.T) {
+	_, source := modernFixture(t)
+	store, _ := published(t, source, testConfig())
+	server := mcp.NewServer(&mcp.Implementation{Name: "budget-test", Version: "1"}, nil)
+	state := &serverState{store: store, log: log.New(io.Discard, "", 0), gate: make(chan struct{}, 1)}
+	scope := func(Scope) Scope { return Scope{} }
+	register(server, state, "deadline", "", object(nil), nil, scope,
+		func(ctx context.Context, _ Scope) (string, Coverage, error) {
+			<-ctx.Done()
+			return "", Coverage{}, ctx.Err()
+		})
+	register(server, state, "result_budget", "", object(nil), nil, scope,
+		func(context.Context, Scope) (string, Coverage, error) {
+			return strings.Repeat("x", 61*1024), available(), nil
+		})
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	session, err := server.Connect(t.Context(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "local", Version: "1"}, nil)
+	conn, err := client.Connect(t.Context(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// Each trial follows the same registration/budget path as the three Analytics tools.
+	if out := call(t, conn, "deadline", map[string]any{}); out.Error != "deadline_or_cancelled" {
+		t.Fatalf("unexpected deadline outcome: %+v", out)
+	}
+	if out := call(t, conn, "result_budget", map[string]any{}); out.Error != "response_limit" {
+		t.Fatalf("unexpected oversized result outcome: %+v", out)
+	}
+}
+
 func readData[T any](t *testing.T, r testReply) T {
 	t.Helper()
 	var v T
@@ -112,12 +150,13 @@ func TestProtocolCatalogAndInvalidInput(t *testing.T) {
 		names[tool.Name] = true
 	}
 	want := map[string]bool{"list_organizations": true, "list_events": true, "get_event_status": true,
-		"get_organization_overview": true, "get_event_voting_summary": true, "get_report_snapshot": true}
+		"get_organization_overview": true, "get_event_voting_summary": true, "get_report_snapshot": true,
+		"get_report_coverage": true, "get_matchday_kpis": true, "get_metric_series": true}
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("unexpected tools %v", names)
 	}
 	resource, err := client.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: dictionaryURI})
-	if err != nil || len(resource.Contents) != 1 || resource.Contents[0].Text != dictionary {
+	if err != nil || len(resource.Contents) != 1 || !strings.HasPrefix(resource.Contents[0].Text, dictionary) {
 		t.Fatalf("resource: %+v, %v", resource, err)
 	}
 	prompt, err := client.GetPrompt(t.Context(), &mcp.GetPromptParams{Name: "brief_matchday", Arguments: map[string]string{"org_id": "1", "event_id": "101"}})

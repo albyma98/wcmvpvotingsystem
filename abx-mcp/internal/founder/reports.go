@@ -90,11 +90,7 @@ func (s *Store) getReportSnapshot(ctx context.Context, in reportInput) (approved
 	if !s.has("engagement_report_snapshots", "event_id", "approved_at", "id", "payload") {
 		return out, coverage("missing", "approved_report_storage_missing"), nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT r.approved_at,
-		CASE WHEN length(CAST(r.payload AS BLOB))<=? THEN r.payload ELSE NULL END
-		FROM engagement_report_snapshots r JOIN events e ON e.id=r.event_id
-		WHERE e.organization_id=? AND e.id=?`+s.matchFilter()+` ORDER BY julianday(r.approved_at) DESC,r.approved_at DESC,r.id DESC LIMIT ?`,
-		maxReportBytes, in.OrgID, in.EventID, maxReportVersions+1)
+	rows, err := s.reportRevisions(ctx, in.Scope)
 	if err != nil {
 		return out, Coverage{}, err
 	}
@@ -107,27 +103,57 @@ func (s *Store) getReportSnapshot(ctx context.Context, in reportInput) (approved
 		if err := rows.Scan(&at, &raw); err != nil {
 			return out, Coverage{}, err
 		}
-		var stored storedReport
-		if !raw.Valid || json.Unmarshal([]byte(raw.String), &stored) != nil || stored.Event.ID != in.EventID {
-			return out, Coverage{}, errReportUnsupported
+		stored, profile, err := decodeReportRevision(in.EventID, raw)
+		if err != nil {
+			return out, Coverage{}, err
 		}
-		if stored.SponsorID != 0 {
-			continue // Only event-wide approvals have an unambiguous scope in this tool.
-		}
-		profile := "original"
-		if stored.Recipient != nil {
-			profile = stored.Recipient.ID
-		}
-		if in.Profile != "" && profile != in.Profile {
+		if stored.SponsorID != 0 || (in.Profile != "" && profile != in.Profile) {
 			continue
 		}
-		approvedAt := optionalTime(at)
-		if approvedAt == nil || (profile != "original" && !slices.Contains(profiles, profile)) || (stored.Version != 1 && stored.Version != 3) {
-			return out, Coverage{}, errReportUnsupported
+		out, err = selectApprovedReport(at, profile, stored)
+		if err != nil {
+			return out, Coverage{}, err
 		}
-		return projectReport(approvedAt, profile, stored), coverage("partial", "approved_report_kpi_allowlist"), nil
+		return out, coverage("partial", "approved_report_kpi_allowlist"), nil
 	}
 	return out, coverage("missing", "no_matching_approved_report"), rows.Err()
+}
+
+func (s *Store) reportRevisions(ctx context.Context, scope Scope) (*sql.Rows, error) {
+	return queryReportRevisions(ctx, s.db, scope, s.matchFilter())
+}
+
+type reportQueryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func queryReportRevisions(ctx context.Context, db reportQueryer, scope Scope, matchFilter string) (*sql.Rows, error) {
+	return db.QueryContext(ctx, `SELECT r.approved_at,
+		CASE WHEN length(CAST(r.payload AS BLOB))<=? THEN r.payload ELSE NULL END
+		FROM engagement_report_snapshots r JOIN events e ON e.id=r.event_id
+		WHERE e.organization_id=? AND e.id=?`+matchFilter+` ORDER BY julianday(r.approved_at) DESC,r.approved_at DESC,r.id DESC LIMIT ?`,
+		maxReportBytes, scope.OrgID, scope.EventID, maxReportVersions+1)
+}
+
+func decodeReportRevision(eventID int64, raw sql.NullString) (storedReport, string, error) {
+	var stored storedReport
+	if !raw.Valid || json.Unmarshal([]byte(raw.String), &stored) != nil || stored.Event.ID != eventID {
+		return storedReport{}, "", errReportUnsupported
+	}
+	profile := "original"
+	if stored.Recipient != nil {
+		profile = stored.Recipient.ID
+	}
+	return stored, profile, nil
+}
+
+func selectApprovedReport(at sql.NullString, profile string, stored storedReport) (approvedReport, error) {
+	approvedAt := optionalTime(at)
+	if approvedAt == nil || (profile != "original" && !slices.Contains(profiles, profile)) ||
+		(stored.Version != 1 && stored.Version != 3) {
+		return approvedReport{}, errReportUnsupported
+	}
+	return projectReport(approvedAt, profile, stored), nil
 }
 
 func projectReport(at *time.Time, profile string, stored storedReport) approvedReport {

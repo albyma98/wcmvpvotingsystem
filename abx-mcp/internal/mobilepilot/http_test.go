@@ -252,7 +252,8 @@ func TestUnixStreamableHTTP(t *testing.T) {
 	for _, tool := range catalog.Tools {
 		names = append(names, tool.Name)
 	}
-	want := []string{"get_event_status", "get_event_voting_summary", "get_organization_overview", "get_report_snapshot", "list_events", "list_organizations"}
+	want := []string{"get_event_status", "get_event_voting_summary", "get_matchday_kpis", "get_metric_series",
+		"get_organization_overview", "get_report_coverage", "get_report_snapshot", "list_events", "list_organizations"}
 	slices.Sort(names)
 	if !slices.Equal(names, want) {
 		t.Fatalf("catalog: %v", names)
@@ -270,10 +271,18 @@ func TestUnixStreamableHTTP(t *testing.T) {
 		{"get_organization_overview", map[string]any{"org_id": 1}, []string{`"value":24`}, false},
 		{"get_event_voting_summary", map[string]any{"org_id": 1, "event_id": 101, "group_by": "team"}, []string{`"value":24`, `"ballots":12`}, false},
 		{"get_report_snapshot", map[string]any{"org_id": 1, "event_id": 101, "profile": "executive"}, []string{`"value":37`, `"status":"suppressed"`}, false},
+		{"get_matchday_kpis", map[string]any{"org_id": 1, "event_id": 101, "sections": []string{"acquisition"}}, []string{`"value":40`, `"basis":"recalculated_offline"`}, false},
+		{"get_report_coverage", map[string]any{"org_id": 1, "periodo": map[string]string{"from": "2025-03-01", "to": "2025-04-01"}}, []string{`"publishable_metrics":2`}, false},
+		{"get_metric_series", map[string]any{"org_id": 1, "periodo": map[string]string{"from": "2025-03-01", "to": "2025-04-01"},
+			"grain": "month", "metric_codes": []string{"mvp.ballots"}}, []string{`"status":"suppressed"`, `"eligible_events":2`}, false},
 		{"get_event_status", map[string]any{"org_id": 2, "event_id": 201}, []string{`not_found`}, true},
 		{"get_event_voting_summary", map[string]any{"org_id": 1, "event_id": 102}, []string{`"status":"suppressed"`}, false},
 	}
-	for _, tc := range cases {
+	for i, tc := range cases {
+		if i >= 6 {
+			// The longer catalog probe must stay within the same founder budget as a client.
+			time.Sleep(time.Second)
+		}
 		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tc.name, Arguments: tc.input})
 		if err != nil {
 			t.Fatal(err)

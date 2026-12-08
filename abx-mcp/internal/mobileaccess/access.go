@@ -14,6 +14,7 @@ import (
 
 	"github.com/albyma98/wcmvpvotingsystem/abx-mcp/internal/founder"
 	"github.com/albyma98/wcmvpvotingsystem/abx-mcp/internal/mobilepilot"
+	"github.com/albyma98/wcmvpvotingsystem/abx-mcp/internal/snapshot"
 )
 
 var versionName = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z-[0-9]+$`)
@@ -46,7 +47,7 @@ func (s *snapshots) refresh(ctx context.Context) (bool, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	store, err := founder.Open(ctx, dir, s.config)
+	store, err := founder.OpenHTTP(ctx, dir, s.config, snapshot.Analytics, snapshot.MobileMinimized)
 	if err != nil {
 		return false, err
 	}

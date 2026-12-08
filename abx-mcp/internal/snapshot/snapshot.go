@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,11 +28,50 @@ type Manifest struct {
 	CapturedThrough time.Time  `json:"captured_through"`
 	SHA256          string     `json:"sha256"`
 	SourceAsOf      *time.Time `json:"source_as_of,omitempty"`
+	Metadata
+}
+
+type Profile string
+
+const (
+	DesktopBackup    Profile = "desktop_backup"
+	LegacyUnknown    Profile = "legacy_unclassified"
+	MobileMinimized  Profile = "mobile_minimized"
+	Analytics        Profile = "analytics_minimized"
+	Synthetic        Profile = "synthetic_fixture"
+	AnalyticsVersion         = 2
+)
+
+type Metadata struct {
+	Profile         Profile    `json:"snapshot_profile,omitempty"`
+	AnalyticsSchema int        `json:"analytics_schema_version,omitempty"`
+	AcquiredFrom    *time.Time `json:"acquired_from,omitempty"`
+	AcquiredThrough *time.Time `json:"acquired_through,omitempty"`
+}
+
+func (m Manifest) GenerationID() string {
+	data, _ := json.Marshal(m)
+	digest := sha256.Sum256(data)
+	return hex.EncodeToString(digest[:])
+}
+
+func (m Manifest) SnapshotProfile() Profile {
+	if m.Profile == "" {
+		return LegacyUnknown
+	}
+	return m.Profile
+}
+
+// ReadManifest reads publication metadata. Open additionally verifies the database.
+func ReadManifest(dir string) (Manifest, error) {
+	var manifest Manifest
+	err := readManifest(filepath.Join(dir, manifestName), &manifest)
+	return manifest, err
 }
 
 // Open verifies a published, self-contained file before enabling immutable mode.
 // The deployment owns the invariant that it will never replace the file in place.
-func Open(ctx context.Context, dir string, authorizer sqlite.AuthorizerFn) (*sql.DB, Manifest, error) {
+func Open(ctx context.Context, dir string, authorizer sqlite.AuthorizerFn, profiles ...Profile) (*sql.DB, Manifest, error) {
 	var manifest Manifest
 	path, err := filepath.Abs(dir)
 	if err != nil {
@@ -39,6 +79,9 @@ func Open(ctx context.Context, dir string, authorizer sqlite.AuthorizerFn) (*sql
 	}
 	if err := readManifest(filepath.Join(path, manifestName), &manifest); err != nil {
 		return nil, manifest, err
+	}
+	if len(profiles) != 0 && !slices.Contains(profiles, manifest.SnapshotProfile()) {
+		return nil, manifest, errors.New("incompatible snapshot profile")
 	}
 	dbPath := filepath.Join(path, databaseName)
 	digest, err := inspectFile(ctx, dbPath)
@@ -93,10 +136,31 @@ func readManifest(path string, manifest *Manifest) error {
 	if len(raw) > 4096 || json.Unmarshal(raw, manifest) != nil || manifest.Version != 1 ||
 		manifest.CapturedFrom.IsZero() || manifest.CapturedThrough.Before(manifest.CapturedFrom) ||
 		manifest.CapturedThrough.After(time.Now().Add(time.Minute)) ||
-		(manifest.SourceAsOf != nil && (manifest.SourceAsOf.IsZero() || manifest.SourceAsOf.After(manifest.CapturedFrom))) {
+		(manifest.SourceAsOf != nil && (manifest.SourceAsOf.IsZero() || manifest.SourceAsOf.After(manifest.CapturedFrom))) ||
+		!manifest.Metadata.valid(manifest.CapturedFrom) {
 		return errors.New("invalid snapshot manifest")
 	}
 	return nil
+}
+
+func (m Metadata) valid(capturedFrom time.Time) bool {
+	switch m.Profile {
+	case "", DesktopBackup, MobileMinimized:
+		if m.AnalyticsSchema != 0 {
+			return false
+		}
+	case Analytics, Synthetic:
+		if m.AnalyticsSchema != AnalyticsVersion {
+			return false
+		}
+	default:
+		return false
+	}
+	if m.AcquiredFrom == nil || m.AcquiredThrough == nil {
+		return m.AcquiredFrom == nil && m.AcquiredThrough == nil
+	}
+	return !m.AcquiredFrom.IsZero() && !m.AcquiredThrough.Before(*m.AcquiredFrom) &&
+		!m.AcquiredThrough.After(capturedFrom)
 }
 
 func openRegular(path string) (*os.File, error) {

@@ -27,6 +27,12 @@ type envelope struct {
 	SchemaVersion           int        `json:"schema_version"`
 	SQLiteSchemaVersion     int        `json:"sqlite_schema_version"`
 	MetricDefinitionVersion string     `json:"metric_definition_version"`
+	SnapshotProfile         string     `json:"snapshot_profile"`
+	SnapshotGenerationID    string     `json:"snapshot_generation_id"`
+	AnalyticsSchemaVersion  *int       `json:"analytics_schema_version,omitempty"`
+	AnalyticsMetricVersion  string     `json:"analytics_metric_definition_version,omitempty"`
+	AcquiredFrom            *time.Time `json:"acquired_from,omitempty"`
+	AcquiredThrough         *time.Time `json:"acquired_through,omitempty"`
 	DataSource              string     `json:"data_source"`
 	Sources                 []string   `json:"sources"`
 	ReadAt                  time.Time  `json:"read_at"`

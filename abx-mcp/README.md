@@ -1,6 +1,6 @@
 # ArenaBoostX MCP privato
 
-Server per il solo founder. I sei tool della Fase 1 leggono una copia SQLite pubblicata. Il binario MCP riceve richieste JSON-RPC su stdin e scrive le risposte su stdout. I log di servizio sono su stderr. L'applicazione ArenaBoostX continua a usare il proprio backend, database e deployment.
+Server per il solo founder. I sei tool della Fase 1 e i tre tool Level 2A leggono snapshot SQLite pubblicati. Il binario desktop usa JSON-RPC su stdin/stdout e log su stderr. I servizi mobile riusano lo stesso catalogo su Streamable HTTP. L'applicazione ArenaBoostX continua a usare il proprio backend, database e deployment.
 
 ## Build e test
 
@@ -126,6 +126,22 @@ Ogni risposta tool riporta `schema_version`, `sqlite_schema_version`, `metric_de
 
 Il totale pubblicabile comprende zeri osservati e almeno 10 schede per match positivo. Il rollup si basa sui soli match pubblicabili. La ripartizione richiede copertura piena e almeno 10 schede in ciascuna squadra. Il report approvato viene proiettato al momento della lettura, con allowlist di conteggi di soggetti distinti e di rapporti che hanno almeno 10 soggetti nel numeratore e nel complemento. La proiezione esclude override manuali, testi, note, dati di identità e dati relativi a un singolo sponsor. I valori pubblicabili sono quelli approvati. Lo schema prevede le versioni report 1 e 3, con scansione fino a 200 revisioni e limite di 2 MiB per payload. Eventi o schema legacy possono offrire solo un sottoinsieme dei campi. Un ID inesistente o fuori perimetro restituisce lo stesso `not_found`.
 
+## Level 2A · Analytics
+
+Il publisher notturno aggiunge fatti per gare concluse, schede MVP, conversione dei QR gestiti e permanenza legacy. Pubblica anche un indice di copertura delle approvazioni. Le formule e le condizioni di rilascio sono versionate.
+
+Il registro Level 2A.1 aggiunge votanti con attribuzione diretta verificata, registrazioni matchday, aperture e arrivi dei QR gestiti e tempo medio delle sessioni attive misurate. Il dizionario MCP indica i codici della generazione attiva; si può omettere `metric_codes` nella serie per usare tutte le definizioni disponibili. Le pagine evento possono essere più brevi con più metriche. Il conteggio dei votanti con attribuzione diretta resta per singola gara. `get_report_coverage` distingue ora stati dei report e copertura dei fatti materializzati.
+
+| Tool | Input | Dati restituiti |
+| --- | --- | --- |
+| `get_report_coverage` | `org_id`, `periodo`, `profiles?`, `page?` | Conteggio eventi Live eleggibili, pagina con stato per profilo, versione del report e numero di metriche pubblicabili. |
+| `get_matchday_kpis` | `org_id`, `event_id`, `sections?`, `metric_codes?`, `compare?` | Fatti materializzati, definizioni, denominatori pubblicabili e confronto opzionale con la gara precedente nella stagione. |
+| `get_metric_series` | `org_id`, `periodo`, `metric_codes`, `grain` (event/month), `event_scope?` (concluded), `page?` solo per event | Serie e coorti osservate/escluse/soppresse, con rapporti pesati. |
+
+I risultati riportano `snapshot_profile`, `snapshot_generation_id`, gli eventuali `analytics_schema_version`, `analytics_metric_definition_version` e la finestra di acquisizione a monte. Con uno snapshot precedente funzionano i tool Level 1 e i nuovi tool dichiarano `analytics_snapshot_required`. Per aggiornare Mobile Access occorre consegnare prima una generazione tipizzata e verificata. I backup integrali e i file senza profilo sono rifiutati da HTTP.
+
+[Contratti Level 2A](../ABX_MCP_LEVEL_2A_IMPLEMENTATION.md) · [Registro metriche](../ABX_METRIC_REGISTRY.md) · [Snapshot Analytics v2](../ABX_ANALYTICS_SNAPSHOT_SPEC.md) · [Test](../ABX_MCP_LEVEL_2A_TEST_RESULTS.md)
+
 ## Estensione del catalogo
 
-`internal/snapshot` gestisce il formato e il lettore, `internal/founder` contiene scope, DTO, query e registrazione MCP. Aggiungere i nuovi tool tramite `register` con schema input esplicito, proiezione di uscita dedicata e fonti necessarie. Ogni nuova colonna o funzione SQLite richiede revisione dell'authorizer, test di copertura, test privacy e verifica della definizione nel backend prima del riuso. I due comandi sono separati e il backend resta fuori dal grafo delle dipendenze.
+`internal/snapshot` gestisce il formato e il lettore, `internal/founder` contiene scope, DTO, query, registry e registrazione MCP. Aggiungere i nuovi tool tramite `register` con schema input esplicito, proiezione di uscita dedicata e fonti necessarie. Le sorgenti aggiuntive per i fatti vanno autorizzate nel publisher, con test di parità e privacy. Il reader usa le tabelle Analytics già materializzate. Publisher e runtime restano separati dal bootstrap del backend.

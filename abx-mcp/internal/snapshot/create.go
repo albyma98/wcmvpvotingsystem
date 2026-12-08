@@ -16,6 +16,10 @@ import (
 // Create uses the Online Backup API with a read-only source. The manifest is
 // published last, so the server never opens an unfinished backup directory.
 func Create(ctx context.Context, source, output string, sourceAsOf *time.Time) error {
+	return CreateWithMetadata(ctx, source, output, sourceAsOf, Metadata{Profile: DesktopBackup})
+}
+
+func CreateWithMetadata(ctx context.Context, source, output string, sourceAsOf *time.Time, metadata Metadata) error {
 	if sourceAsOf != nil && (sourceAsOf.IsZero() || sourceAsOf.After(time.Now())) {
 		return errors.New("source timestamp must be known and at or before acquisition")
 	}
@@ -39,6 +43,9 @@ func Create(ctx context.Context, source, output string, sourceAsOf *time.Time) e
 		return err
 	}
 	start := time.Now().UTC()
+	if !metadata.valid(start) {
+		return errors.New("invalid snapshot publication metadata")
+	}
 	if err := backUp(ctx, source, dbPath); err != nil {
 		return err
 	}
@@ -50,7 +57,7 @@ func Create(ctx context.Context, source, output string, sourceAsOf *time.Time) e
 	if err != nil {
 		return err
 	}
-	manifest, err := json.Marshal(Manifest{Version: 1, CapturedFrom: start, CapturedThrough: end, SHA256: digest, SourceAsOf: sourceAsOf})
+	manifest, err := json.Marshal(Manifest{Version: 1, CapturedFrom: start, CapturedThrough: end, SHA256: digest, SourceAsOf: sourceAsOf, Metadata: metadata})
 	if err != nil {
 		return err
 	}

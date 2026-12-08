@@ -1,6 +1,6 @@
 # Mobile Access con Auth0
 
-Questo servizio restituisce gli snapshot giornalieri minimizzati ai sei tool MCP. Usa un hostname dedicato, un'applicazione OAuth Auth0 e l'identità Google Workspace del founder. Il servizio non ha accesso al filesystem del backend, al database live o alla copia integrale di lavoro. Legge unicamente le versioni pubblicate dal job notturno. L'istanza del Mobile Pilot può continuare a servire la fixture sintetica sul proprio hostname.
+Questo servizio legge gli snapshot giornalieri minimizzati per il catalogo MCP condiviso. Usa un hostname dedicato, un'applicazione OAuth Auth0 e l'identità Google Workspace del founder. Il servizio non ha accesso al filesystem del backend, al database live o alla copia integrale di lavoro. Legge unicamente versioni pubblicate e ammesse dal profilo e dallo schema. Prima di aggiornare il lettore, consegnare una generazione Analytics v2 verificata. Il lettore rifiuta i backup integrali e i manifest legacy privi di profilo. Il Mobile Pilot mantiene un hostname e una fixture sintetica separati. [Specifiche Analytics v2](../../../ABX_ANALYTICS_SNAPSHOT_SPEC.md)
 
 ## Auth0 e Google Workspace
 

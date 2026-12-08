@@ -8,6 +8,7 @@ import (
 	"log"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -23,6 +24,11 @@ ballots conta le schede persistite. Il consuntivo per società esclude le partit
 available indica una misura presente, partial una copertura incompleta, missing una fonte o osservazione assente.
 suppressed indica un valore protetto. null indica un valore non pubblicato o indisponibile.
 data_as_of è la data nota della fonte, oppure null. captured_from e captured_through descrivono la copia.
+acquired_from e acquired_through descrivono l’acquisizione a monte. Una finestra di copia non indica il cutoff delle singole fonti.
+snapshot_profile distingue fixture, copie integrali, proiezioni e snapshot legacy non classificati.
+snapshot_generation_id identifica una generazione. Ricominciare la paginazione al cambio di generazione.
+I tool Level 2A richiedono analytics_schema_version=2. I KPI ricalcolati offline e gli indici dei report approvati hanno provenienze distinte.
+Le percentuali e le medie mensili usano somme di numeratori e denominatori compatibili. Un bucket con una gara soppressa resta soppresso.
 `
 
 type serverState struct {
@@ -66,8 +72,29 @@ func NewServer(store *Store, logger *log.Logger) *mcp.Server {
 	register(server, s, "get_report_snapshot", "Legge dall'archivio l'ultimo report approvato a livello evento, con eventuale filtro per destinatario.",
 		object(properties{"org_id": id, "event_id": id, "profile": enumeration(profiles), "selector": enumeration([]string{"latest_approved"})}, "org_id", "event_id"),
 		[]string{"organizations", "events", "engagement_report_snapshots"}, func(in reportInput) Scope { return in.Scope }, store.getReportSnapshot)
+	var metricCodes []string
+	for _, metric := range metricRegistry {
+		metricCodes = append(metricCodes, metric.Code)
+	}
+	selection := func(values []string) properties {
+		return properties{"type": "array", "minItems": 1, "maxItems": len(values), "uniqueItems": true, "items": enumeration(values)}
+	}
+	register(server, s, "get_report_coverage", "Indice dei report approvati per eventi Live della società.",
+		object(properties{"org_id": id, "periodo": period, "profiles": selection(append([]string{"latest"}, profiles...)),
+			"page": page}, "org_id", "periodo"),
+		[]string{"events", "analytics_report_coverage"}, func(in reportCoverageInput) Scope { return Scope{OrgID: in.OrgID} }, store.getReportCoverage)
+	register(server, s, "get_matchday_kpis", "KPI materializzati di una gara Live conclusa e confronto compatibile opzionale.",
+		object(properties{"org_id": id, "event_id": id,
+			"sections":     selection([]string{"direction", "mvp", "acquisition", "engagement"}),
+			"metric_codes": selection(metricCodes), "compare": enumeration([]string{"none", "previous"})}, "org_id", "event_id"),
+		[]string{"events", "analytics_event_facts"}, func(in matchdayInput) Scope { return in.Scope }, store.getMatchdayKPIs)
+	register(server, s, "get_metric_series", "Serie per gara conclusa o mese civile, con regole di aggregazione per metrica.",
+		object(properties{"org_id": id, "periodo": period, "metric_codes": selection(metricCodes),
+			"grain": enumeration([]string{"event", "month"}), "event_scope": enumeration([]string{"concluded"}), "page": page},
+			"org_id", "periodo", "grain"),
+		[]string{"events", "analytics_event_facts"}, func(in seriesInput) Scope { return Scope{OrgID: in.OrgID} }, store.getMetricSeries)
 	server.AddResource(&mcp.Resource{URI: dictionaryURI, Name: "data-dictionary", MIMEType: "text/markdown"}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: dictionaryURI, MIMEType: "text/markdown", Text: dictionary}}}, nil
+		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: dictionaryURI, MIMEType: "text/markdown", Text: store.metricDictionary()}}}, nil
 	})
 	server.AddPrompt(&mcp.Prompt{Name: "brief_matchday", Description: "Prepara un riepilogo della partita dallo snapshot.", Arguments: []*mcp.PromptArgument{
 		{Name: "org_id", Required: true}, {Name: "event_id", Required: true},
@@ -119,6 +146,12 @@ func register[In, Out any](server *mcp.Server, s *serverState, name, description
 			SchemaVersion: schemaVersion, SQLiteSchemaVersion: s.store.version, MetricDefinitionVersion: metricVersion,
 			DataSource: "snapshot", Sources: []string{}, ReadAt: start, DataAsOf: s.store.manifest.SourceAsOf,
 			CapturedFrom: s.store.manifest.CapturedFrom, CapturedThrough: s.store.manifest.CapturedThrough,
+			SnapshotProfile: string(s.store.manifest.SnapshotProfile()), SnapshotGenerationID: s.store.generation,
+			AcquiredFrom: s.store.manifest.AcquiredFrom, AcquiredThrough: s.store.manifest.AcquiredThrough,
+		}
+		if s.store.hasAnalytics() {
+			reply.AnalyticsSchemaVersion = &s.store.manifest.AnalyticsSchema
+			reply.AnalyticsMetricVersion = s.store.analyticsRegistry
 		}
 		defer func() {
 			s.log.Printf("tool=%s outcome=%s duration_ms=%d", name, reply.Coverage.Status, time.Since(start).Milliseconds())
@@ -167,6 +200,24 @@ func register[In, Out any](server *mcp.Server, s *serverState, name, description
 		}
 		return res, nil
 	})
+}
+
+func (s *Store) metricDictionary() string {
+	if !s.hasAnalytics() {
+		return dictionary + "\nQuesta generazione non contiene fatti Analytics.\n"
+	}
+	var result strings.Builder
+	result.WriteString(dictionary)
+	result.WriteString("\n## Metriche materializzate supportate in questa generazione\n\n")
+	result.WriteString(s.analyticsRegistry + "\n\n")
+	for _, metric := range metricRegistry {
+		if metric.inRegistry(s.analyticsRegistry) {
+			result.WriteString("- `" + metric.Code + "` (" + metric.Unit + "): " + metric.Formula + ". " + metric.Availability + ".\n")
+		}
+	}
+	result.WriteString("\nPer scoprire definizioni complete, filtra per sections in get_matchday_kpis o ometti metric_codes in get_metric_series.\n")
+	result.WriteString("Reach, FAR, retention e durata ricostruita non sono ricalcolati offline. Le approvazioni Engagement Report hanno definizioni e prove di copertura proprie.\n")
+	return result.String()
 }
 
 func encodeResult(reply envelope) (*mcp.CallToolResult, error) {

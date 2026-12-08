@@ -14,7 +14,7 @@ import (
 // ProjectMobileSnapshot builds a new, application-compatible SQLite file from
 // a verified offline backup. It writes only the values the public tools need.
 func ProjectMobileSnapshot(ctx context.Context, backupDir, output string, cfg Config) error {
-	source, err := Open(ctx, backupDir, cfg)
+	source, err := openStore(ctx, backupDir, cfg, true, nil)
 	if err != nil {
 		return err
 	}
@@ -52,6 +52,9 @@ func ProjectMobileSnapshot(ctx context.Context, backupDir, output string, cfg Co
 		return err
 	}
 	if err := p.copyReports(ctx); err != nil {
+		return err
+	}
+	if err := p.materializeAnalytics(ctx); err != nil {
 		return err
 	}
 	var organizations int

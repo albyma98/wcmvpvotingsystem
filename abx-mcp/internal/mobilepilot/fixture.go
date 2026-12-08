@@ -34,14 +34,28 @@ func BuildSnapshot(ctx context.Context, output string) error {
 		return err
 	}
 	asOf := time.Date(2025, time.April, 1, 0, 0, 0, 0, time.UTC)
-	return snapshot.Create(ctx, source, output, &asOf)
+	backup := filepath.Join(temp, "backup")
+	if err := snapshot.Create(ctx, source, backup, &asOf); err != nil {
+		return err
+	}
+	projected := filepath.Join(temp, "analytics.sqlite")
+	if err := founder.ProjectMobileSnapshot(ctx, backup, projected, pilotConfig()); err != nil {
+		return err
+	}
+	return snapshot.CreateWithMetadata(ctx, projected, output, &asOf, snapshot.Metadata{
+		Profile: snapshot.Synthetic, AnalyticsSchema: snapshot.AnalyticsVersion,
+	})
 }
 
 func Open(ctx context.Context, dir string) (*founder.Store, error) {
-	return founder.Open(ctx, dir, founder.Config{
+	return founder.OpenHTTP(ctx, dir, pilotConfig(), snapshot.Synthetic)
+}
+
+func pilotConfig() founder.Config {
+	return founder.Config{
 		Organizations: map[int64]founder.OrgLabel{
 			1: {Name: "Club Sintetico Pilot", Slug: "club-sintetico-pilot"},
 		},
 		Teams: map[int64]string{11: "Squadra Sintetica A", 12: "Squadra Sintetica B"},
-	})
+	}
 }

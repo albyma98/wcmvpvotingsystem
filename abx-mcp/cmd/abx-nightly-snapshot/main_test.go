@@ -62,14 +62,16 @@ func TestNightlyPublicationKeepsLastSnapshot(t *testing.T) {
 	first := point()
 	read := func(dir string, count int) {
 		t.Helper()
-		// Read the immutable result directly and check that its reference time is present.
+		// Acquisition timing and source cutoff must stay separate.
 		data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		var manifest snapshot.Manifest
-		if err := json.Unmarshal(data, &manifest); err != nil || manifest.SourceAsOf == nil ||
-			time.Since(*manifest.SourceAsOf) > time.Minute {
+		if err := json.Unmarshal(data, &manifest); err != nil || manifest.SourceAsOf != nil ||
+			manifest.Profile != snapshot.Analytics || manifest.AnalyticsSchema != snapshot.AnalyticsVersion ||
+			manifest.AcquiredFrom == nil || manifest.AcquiredThrough == nil ||
+			time.Since(*manifest.AcquiredFrom) > time.Minute {
 			t.Fatalf("bad acquisition metadata: %v", err)
 		}
 		db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dir, "arenaboostx.sqlite"))+"?mode=ro&immutable=1")

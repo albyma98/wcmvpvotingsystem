@@ -1,0 +1,12 @@
+{
+  "name": "abx-intelligence-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "studio": "node studio.mjs",
+    "demo": "node demo/run.mjs"
+  }
+}

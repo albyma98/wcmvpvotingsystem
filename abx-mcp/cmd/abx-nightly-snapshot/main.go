@@ -51,10 +51,13 @@ func publish(ctx context.Context, source, private, published string, cfg founder
 	}
 	defer os.RemoveAll(work)
 
-	asOf := time.Now().UTC()
 	backup := filepath.Join(work, "source-backup")
-	if err := snapshot.Create(ctx, source, backup, &asOf); err != nil {
+	if err := snapshot.Create(ctx, source, backup, nil); err != nil {
 		return errors.New("read-only SQLite backup failed")
+	}
+	acquisition, err := snapshot.ReadManifest(backup)
+	if err != nil {
+		return err
 	}
 	projected := filepath.Join(work, "projected.sqlite")
 	if err := founder.ProjectMobileSnapshot(ctx, backup, projected, cfg); err != nil {
@@ -70,10 +73,13 @@ func publish(ctx context.Context, source, private, published string, cfg founder
 	}
 	defer os.RemoveAll(staging)
 	dir := filepath.Join(staging, "snapshot")
-	if err := snapshot.Create(ctx, projected, dir, &asOf); err != nil {
+	if err := snapshot.CreateWithMetadata(ctx, projected, dir, acquisition.SourceAsOf, snapshot.Metadata{
+		Profile: snapshot.Analytics, AnalyticsSchema: snapshot.AnalyticsVersion,
+		AcquiredFrom: &acquisition.CapturedFrom, AcquiredThrough: &acquisition.CapturedThrough,
+	}); err != nil {
 		return errors.New("cannot prepare the projected snapshot")
 	}
-	store, err := founder.Open(ctx, dir, cfg)
+	store, err := founder.OpenHTTP(ctx, dir, cfg, snapshot.Analytics)
 	if err != nil {
 		return errors.New("projected snapshot failed reader validation")
 	}
@@ -92,7 +98,7 @@ func publish(ctx context.Context, source, private, published string, cfg founder
 	if info != nil && info.Mode()&os.ModeSymlink == 0 {
 		return errors.New("publication pointer must be a symlink")
 	}
-	name := asOf.Format("20060102T150405Z") + "-" + strings.TrimPrefix(filepath.Base(staging), ".stage-")
+	name := acquisition.CapturedFrom.Format("20060102T150405Z") + "-" + strings.TrimPrefix(filepath.Base(staging), ".stage-")
 	link := filepath.Join(staging, "latest")
 	if err := os.Symlink(name, link); err != nil {
 		return errors.New("cannot prepare publication pointer")
