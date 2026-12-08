@@ -97,6 +97,10 @@ codex mcp list
 
 Avviare una sessione e chiedere una chiamata a `list_organizations`. Verificare che restituisca solo le società abilitate e `data_source: snapshot`. Per revocare l'accesso rimuovere la chiave pubblica dal server e chiudere le sessioni attive. I client AI possono usare i risultati come contesto del modello e conservarli secondo la configurazione dell'account. [Claude Code MCP](https://code.claude.com/docs/en/mcp) · [Codex MCP](https://developers.openai.com/codex/mcp)
 
+## Level 1.5a · Mobile Pilot
+
+La prova con i Custom Connectors di Claude usa un servizio HTTP separato e uno snapshot sintetico. [Runbook del pilot, test e verifica su iPhone](deploy/mobile-pilot/README.md)
+
 ## Contratti della Fase 1
 
 | Tool | Input | Dati restituiti |

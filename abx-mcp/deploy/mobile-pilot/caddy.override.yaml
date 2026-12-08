@@ -1,0 +1,17 @@
+services:
+  caddy:
+    environment:
+      ABX_MOBILE_PILOT_HOST: ${ABX_MOBILE_PILOT_HOST:?set the dedicated pilot hostname}
+    volumes:
+      - type: bind
+        source: ${ABX_MOBILE_PILOT_ROOT:?set the pilot state directory}/socket
+        target: /pilot-socket
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ABX_MOBILE_PILOT_ROOT:?set the pilot state directory}/routes
+        target: /etc/caddy/abx-mobile-pilot
+        read_only: true
+        bind:
+          create_host_path: false

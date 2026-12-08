@@ -13,6 +13,16 @@ COPY --from=build /out/abx-snapshot /abx-snapshot
 USER 65532:65532
 ENTRYPOINT ["/abx-snapshot"]
 
+FROM build AS mobile-pilot-build
+RUN go build -mod=readonly -trimpath -o /out/abx-mobile-pilot ./cmd/abx-mobile-pilot \
+    && /out/abx-mobile-pilot -build-snapshot /out/pilot-snapshot
+
+FROM scratch AS mobile-pilot
+COPY --from=mobile-pilot-build /out/abx-mobile-pilot /abx-mobile-pilot
+COPY --from=mobile-pilot-build --chown=65532:65532 /out/pilot-snapshot /pilot-snapshot
+USER 65532:65532
+ENTRYPOINT ["/abx-mobile-pilot"]
+
 FROM scratch AS mcp
 COPY --from=build /out/abx-mcp /abx-mcp
 USER 65532:65532

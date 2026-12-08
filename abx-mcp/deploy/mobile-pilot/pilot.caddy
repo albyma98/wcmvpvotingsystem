@@ -1,0 +1,24 @@
+http://{$ABX_MOBILE_PILOT_HOST} {
+	respond 404
+}
+
+{$ABX_MOBILE_PILOT_HOST} {
+	@pilot {
+		path /mcp
+		not expression {http.request.uri}.contains("?")
+	}
+	handle @pilot {
+		reverse_proxy unix//pilot-socket/mcp.sock {
+			transport http {
+				dial_timeout 1s
+				response_header_timeout 6s
+			}
+		}
+	}
+	handle {
+		respond 404
+	}
+	handle_errors {
+		respond "Pilot unavailable" {err.status_code}
+	}
+}

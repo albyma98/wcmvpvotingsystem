@@ -1,0 +1,39 @@
+name: abx-mobile-pilot
+
+services:
+  pilot:
+    build:
+      context: ../..
+      target: mobile-pilot
+    image: arenaboostx-mcp:mobile-pilot
+    command: ["-host", "${ABX_MOBILE_PILOT_HOST:?set the dedicated pilot hostname}"]
+    user: "65532:65532"
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 0.25
+    mem_limit: 128m
+    pids_limit: 64
+    environment:
+      GOMEMLIMIT: 96MiB
+      GOMAXPROCS: "1"
+    stop_grace_period: 8s
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "2m"
+        max-file: "3"
+    volumes:
+      - type: bind
+        source: ${ABX_MOBILE_PILOT_ROOT:?set the pilot state directory}/socket
+        target: /pilot-socket
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ABX_MOBILE_PILOT_ROOT:?set the pilot state directory}/credentials
+        target: /pilot-credentials
+        read_only: true
+        bind:
+          create_host_path: false

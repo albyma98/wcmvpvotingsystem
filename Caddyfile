@@ -71,3 +71,6 @@ http:// {
 		redir https://{host}{uri} 308
 	}
 }
+
+# Optional dedicated host for the synthetic MCP pilot.
+import /etc/caddy/abx-mobile-pilot/*.caddy
