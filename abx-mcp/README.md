@@ -101,6 +101,10 @@ Avviare una sessione e chiedere una chiamata a `list_organizations`. Verificare 
 
 La prova con i Custom Connectors di Claude usa un servizio HTTP separato e uno snapshot sintetico. [Runbook del pilot, test e verifica su iPhone](deploy/mobile-pilot/README.md)
 
+## Snapshot giornaliero per Mobile Access
+
+Il publisher separato prepara una copia minimizzata ogni giorno alle 23:00. [Installazione, perimetro e verifica](deploy/nightly-snapshot/README.md)
+
 ## Contratti della Fase 1
 
 | Tool | Input | Dati restituiti |

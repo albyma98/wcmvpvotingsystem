@@ -9,6 +9,11 @@ import (
 	"time"
 )
 
+const (
+	maxReportBytes    = 2 * 1024 * 1024
+	maxReportVersions = 200
+)
+
 var profiles = []string{"executive", "marketing", "sponsor", "analytics"}
 
 // Counts are allowed for metrics with a distinct observed subject. For ratios,
@@ -85,19 +90,17 @@ func (s *Store) getReportSnapshot(ctx context.Context, in reportInput) (approved
 	if !s.has("engagement_report_snapshots", "event_id", "approved_at", "id", "payload") {
 		return out, coverage("missing", "approved_report_storage_missing"), nil
 	}
-	const maxReportBytes = 2 * 1024 * 1024
-	const maxVersions = 200
 	rows, err := s.db.QueryContext(ctx, `SELECT r.approved_at,
 		CASE WHEN length(CAST(r.payload AS BLOB))<=? THEN r.payload ELSE NULL END
 		FROM engagement_report_snapshots r JOIN events e ON e.id=r.event_id
 		WHERE e.organization_id=? AND e.id=?`+s.matchFilter()+` ORDER BY julianday(r.approved_at) DESC,r.approved_at DESC,r.id DESC LIMIT ?`,
-		maxReportBytes, in.OrgID, in.EventID, maxVersions+1)
+		maxReportBytes, in.OrgID, in.EventID, maxReportVersions+1)
 	if err != nil {
 		return out, Coverage{}, err
 	}
 	defer rows.Close()
 	for i := 0; rows.Next(); i++ {
-		if i >= maxVersions {
+		if i >= maxReportVersions {
 			return out, Coverage{}, errReportUnsupported
 		}
 		var at, raw sql.NullString

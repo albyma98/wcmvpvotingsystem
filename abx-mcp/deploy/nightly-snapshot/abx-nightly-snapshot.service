@@ -1,0 +1,20 @@
+[Unit]
+Description=ArenaBoostX read-only backup and founder snapshot publication
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/abx-nightly-snapshot/source.env
+ExecStart=/usr/bin/flock -n /var/lib/abx-nightly-snapshot/private/nightly.lock /opt/abx-mcp/abx-nightly-snapshot -source ${ABX_NIGHTLY_SOURCE} -config /etc/abx-nightly-snapshot/founder.json -private /var/lib/abx-nightly-snapshot/private -published /var/lib/abx-nightly-snapshot/published
+TimeoutStartSec=16min
+UMask=0077
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+InaccessiblePaths=-/run/docker.sock -/run/podman/podman.sock
+ReadWritePaths=/var/lib/abx-nightly-snapshot/private /var/lib/abx-nightly-snapshot/published
+RestrictAddressFamilies=AF_UNIX
+Nice=10
+CPUQuota=50%

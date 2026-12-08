@@ -1,0 +1,10 @@
+[Unit]
+Description=Publish the ArenaBoostX founder snapshot every day at 23:00 Italy time
+
+[Timer]
+OnCalendar=*-*-* 23:00:00 Europe/Rome
+Persistent=true
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
