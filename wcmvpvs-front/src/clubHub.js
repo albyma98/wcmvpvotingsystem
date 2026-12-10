@@ -15,6 +15,45 @@ export function clubHomeTiles(data = {}) {
   ]
 }
 
+export const clubGalleryCategories = [
+  { id: 'divisione-m', label: '1ª Div. M', tileLabel: '1ª Divisione Maschile' },
+  { id: 'divisione-f', label: '1ª Div. F', tileLabel: '1ª Divisione Femminile' },
+  { id: 'u13', label: 'U13', tileLabel: 'Under 13' },
+  { id: 's3', label: 'S3', tileLabel: 'S3-Minivolley' },
+]
+
+export function clubTeamCategory(team) {
+  const words = [team.slug, team.name, team.category, team.championship, team.gender]
+    .join(' ').toLowerCase().replace(/[-_]/g, ' ')
+  if (/\b(?:under|u)\s*13\b/.test(words)) return 'u13'
+  if (/\b(?:s\s*3|mini\s*volley)\b/.test(words)) return 's3'
+  if (/\b(?:1(?:a|ª)?|prima|first)\s*div(?:isione)?\b/.test(words)) {
+    if (/\b(?:femminil[ei]|f|female)\b/.test(words)) return 'divisione-f'
+    if (/\b(?:maschil[ei]|m|male)\b/.test(words)) return 'divisione-m'
+  }
+  return ''
+}
+
+export function clubDashboardTiles(data = {}) {
+  const teams = data.teams ?? []
+  const categories = new Map(teams.map(team => [team, clubTeamCategory(team)]))
+  const featuredTeams = clubGalleryCategories.map(({ id }) =>
+    teams.find(team => categories.get(team) === id),
+  ).filter(Boolean)
+  const orderedTeams = [...featuredTeams, ...teams.filter(team => !featuredTeams.includes(team))]
+  const panels = { matches: 'partite', announcements: 'annunci', contacts: 'contatti', sponsors: 'sponsor' }
+  return clubHomeTiles({ ...data, teams: orderedTeams }).flatMap(tile => {
+    if (tile.kind === 'team') {
+      const category = featuredTeams.includes(tile.team) && clubGalleryCategories.find(({ id }) => id === categories.get(tile.team))
+      return [{ ...tile, label: category?.tileLabel ?? tile.label }]
+    }
+    const item = { ...tile, path: panels[tile.id], label: tile.id === 'sponsors' ? 'Sponsor' : tile.label }
+    return tile.id === 'matches'
+      ? [item, { id: 'gallery', kind: 'link', path: 'galleria', label: 'Galleria' }]
+      : [item]
+  })
+}
+
 export function clubContactPhoneLink(phone = '') {
   const number = phone.replace(/[^\d+]/g, '')
   return /\d/.test(number) ? `tel:${number}` : ''

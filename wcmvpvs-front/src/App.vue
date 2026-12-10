@@ -97,6 +97,9 @@
       :slug="clubSlug"
       :team-slug="clubTeamSlug"
       :custom-domain="Boolean(domainClub)"
+      :section="clubSection"
+      :search="currentSearch"
+      @navigate="navigateTo"
     />
     <TournamentAdminPortal
       v-else-if="appView === 'tournament-admin'"
@@ -214,6 +217,11 @@ const clubSlug = computed(() =>
 const clubTeamSlug = computed(() =>
   domainRoute.value?.teamSlug || (isClubPath.value && pathSegments.value[2] === 'team' ? (pathSegments.value[3] ?? '') : ''),
 );
+const clubSection = computed(() => {
+  if (domainRoute.value) return domainRoute.value.section || '';
+  const section = pathSegments.value[2];
+  return isClubPath.value && pathSegments.value.length === 3 && ['galleria', 'annunci'].includes(section) ? section : '';
+});
 const mvpRoute = computed(() => clubMVPEntryRoute(domainClub, currentPath.value));
 
 const isNewUiPath = computed(() => {
