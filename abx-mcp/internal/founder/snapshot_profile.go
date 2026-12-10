@@ -72,7 +72,8 @@ func (s *Store) validateMinimizedSchema(ctx context.Context) error {
 	var registry string
 	if err := s.db.QueryRowContext(ctx, "SELECT count(1),max(schema_version),max(registry_version) FROM analytics_generation_metadata").
 		Scan(&count, &schema, &registry); err != nil || count != 1 ||
-		schema != snapshot.AnalyticsVersion || (registry != registryVersion && registry != previousRegistryVersion) {
+		schema != snapshot.AnalyticsVersion ||
+		(registry != registryVersion && registry != expandedRegistryVersion && registry != previousRegistryVersion) {
 		return errMinimizedSchema
 	}
 	s.analyticsRegistry = registry

@@ -2,7 +2,8 @@ package founder
 
 const (
 	previousRegistryVersion = "abx-analytics-2a.1"
-	registryVersion         = "abx-analytics-2a.2"
+	expandedRegistryVersion = "abx-analytics-2a.2"
+	registryVersion         = "abx-analytics-2a.3"
 )
 
 const (
@@ -15,6 +16,9 @@ const (
 	qrOpeningsCode      = "acquisition.managed_qr_openings"
 	qrArrivalsCode      = "acquisition.managed_qr_confirmed_arrivals"
 	measuredSessionCode = "engagement.measured_session_duration"
+	activeHoursCode     = "engagement.measured_active_hours"
+	gameStartsCode      = "gaming.observed_game_starts"
+	impressionsCode     = "sponsor.measured_impressions"
 )
 
 type metricDefinition struct {
@@ -76,7 +80,7 @@ var metricRegistry = []metricDefinition{
 		Suppression:   "Almeno 10 browser tecnici distinti riconoscibili; valore e componenti indivisibili",
 	},
 	{
-		Code: uniqueVotersCode, Namespace: "mvp", Version: "1", Since: registryVersion,
+		Code: uniqueVotersCode, Namespace: "mvp", Version: "1", Since: expandedRegistryVersion,
 		Formula: "Profili distinti con voto accettato", Unit: "count", Numerator: "Identità di voto distinte",
 		Population: "Votanti in una gara le cui schede sono tutte attribuite direttamente a profili verificati della società",
 		Sources:    []string{"votes", "fan_profiles"}, Method: "direct_verified_vote_profiles", Granularity: "event",
@@ -85,7 +89,7 @@ var metricRegistry = []metricDefinition{
 		Suppression:  "Da 1 a 9 votanti, o differenza positiva da 1 a 9 rispetto alle schede",
 	},
 	{
-		Code: registrationsCode, Namespace: "acquisition", Version: "1", Since: registryVersion,
+		Code: registrationsCode, Namespace: "acquisition", Version: "1", Since: expandedRegistryVersion,
 		Formula: "Conteggio delle registrazioni verificate attribuite alla gara dal server", Unit: "count",
 		Numerator: "Registrazioni verificate", Population: "Una registrazione matchday per profilo non pendente della società",
 		Sources: []string{"fan_matchday_registrations", "fan_profiles", "engagement_report_signals"},
@@ -95,7 +99,7 @@ var metricRegistry = []metricDefinition{
 		Suppression:   "Da 1 a 9 registrazioni; si propaga ai bucket per metrica",
 	},
 	{
-		Code: qrOpeningsCode, Namespace: "acquisition", Version: "1", Since: registryVersion,
+		Code: qrOpeningsCode, Namespace: "acquisition", Version: "1", Since: expandedRegistryVersion,
 		Formula: "COUNT delle aperture dei link QR gestiti", Unit: "count", Numerator: "Aperture misurate",
 		Population: "Aperture per società e gara", Sources: []string{"matchday_qr_arrivals"},
 		Method: "managed_qr_arrivals", Granularity: "event", Aggregation: "sum",
@@ -104,7 +108,7 @@ var metricRegistry = []metricDefinition{
 		ManualSources: []string{"qr_scans"},
 	},
 	{
-		Code: qrArrivalsCode, Namespace: "acquisition", Version: "1", Since: registryVersion,
+		Code: qrArrivalsCode, Namespace: "acquisition", Version: "1", Since: expandedRegistryVersion,
 		Formula: "COUNT(landed_at) per le aperture dei link QR gestiti", Unit: "count", Numerator: "Arrivi confermati",
 		Population: "Aperture per società e gara", Sources: []string{"matchday_qr_arrivals"},
 		Method: "managed_qr_arrivals", Granularity: "event", Aggregation: "sum",
@@ -113,7 +117,7 @@ var metricRegistry = []metricDefinition{
 		ManualSources: []string{"qr_scans"},
 	},
 	{
-		Code: measuredSessionCode, Namespace: "engagement", Version: "1", Since: registryVersion,
+		Code: measuredSessionCode, Namespace: "engagement", Version: "1", Since: expandedRegistryVersion,
 		Formula: "Secondi attivi misurati / sessioni attive misurate", Unit: "seconds",
 		Numerator: "Unione degli intervalli attivi per browser e sessione", Denominator: "Coppie browser/sessione con intervalli validi",
 		Population: "Sole sessioni con segnali active_time validi", Sources: []string{"engagement_report_signals"},
@@ -122,8 +126,45 @@ var metricRegistry = []metricDefinition{
 		Availability:  "Intervalli osservati; sempre parziale sulla popolazione digitale",
 		Suppression:   "Almeno 10 browser tecnici distinti riconoscibili; valore e componenti indivisibili",
 	},
+	{
+		Code: activeHoursCode, Namespace: "engagement", Version: "1", Since: registryVersion,
+		Formula: "Somma dei secondi attivi misurati per sessione / 3600", Unit: "hours",
+		Numerator:  "Ore di attività misurata nelle coppie browser/sessione",
+		Population: "Sole sessioni con segnali active_time validi", Sources: []string{"engagement_report_signals"},
+		Method: "matchday_active_session_intervals_total", Granularity: "event", Aggregation: "sum",
+		Compatibility: "Somma di ore attive osservate in gare disgiunte. Esclude permanenza legacy e tempo stimato.",
+		Availability:  "Intervalli osservati. Copertura parziale sul tempo complessivo della piattaforma.",
+		Suppression:   "Stessa coorte e soppressione della durata media misurata",
+	},
+	{
+		Code: gameStartsCode, Namespace: "gaming", Version: "1", Since: registryVersion,
+		Formula: "Conteggio deduplicato degli avvii di round osservati nella telemetria di gioco", Unit: "count",
+		Numerator: "Round avviati osservati", Population: "Avvii con gioco, round e browser riconoscibili. Un round Live condiviso conta una volta.",
+		Sources: []string{"engagement_report_signals"}, Method: "deduplicated_game_start_telemetry", Granularity: "event", Aggregation: "sum",
+		Compatibility: "Solo telemetria game_started. Esclude completamenti senza avvio e fonti operative o legacy non riconciliate.",
+		Availability:  "Almeno un avvio riconoscibile. Sempre parziale rispetto a tutti gli avvii reali.",
+		Suppression:   "Almeno 10 round e 10 browser tecnici distinti riconoscibili",
+	},
+	{
+		Code: impressionsCode, Namespace: "sponsor", Version: "1", Since: registryVersion,
+		Formula: "Somma delle impression HTML e geometriche registrate nel ledger sponsor", Unit: "count",
+		Numerator: "Impression misurate", Population: "Esposizioni misurate per società e gara, aggregate su tutti gli sponsor",
+		Sources: []string{"sponsor_measured_exposures"}, Method: "matchday_sponsor_measured_impressions", Granularity: "event", Aggregation: "sum",
+		Compatibility: "Stesso ramo misurato Matchday. Distinto da copertura unica, impression visibili e click.",
+		Availability:  "Almeno una riga di misurazione. Zero solo con misurazioni osservate senza impression.",
+		Suppression:   "Per un totale positivo almeno 10 impression e 10 chiavi audience riconoscibili",
+	},
 }
 
 func (d metricDefinition) inRegistry(version string) bool {
-	return version == registryVersion || (version == previousRegistryVersion && d.Since == "")
+	switch version {
+	case registryVersion:
+		return true
+	case expandedRegistryVersion:
+		return d.Since == "" || d.Since == expandedRegistryVersion
+	case previousRegistryVersion:
+		return d.Since == ""
+	default:
+		return false
+	}
 }

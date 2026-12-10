@@ -73,8 +73,12 @@ func (p mobileProjection) materializeAnalytics(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+			measuredSession, err := p.source.calculateMeasuredSessionDuration(ctx, scope)
+			if err != nil {
+				return err
+			}
 			for _, def := range metricRegistry {
-				v, err := p.source.calculateMetric(ctx, scope, def.Code, qr)
+				v, err := p.source.calculateMetric(ctx, scope, def.Code, qr, measuredSession)
 				if err != nil {
 					return err
 				}
@@ -91,7 +95,7 @@ func (p mobileProjection) materializeAnalytics(ctx context.Context) error {
 	return events.Err()
 }
 
-func (s *Store) calculateMetric(ctx context.Context, scope Scope, code string, qr metricValue) (metricValue, error) {
+func (s *Store) calculateMetric(ctx context.Context, scope Scope, code string, qr, measuredSession metricValue) (metricValue, error) {
 	switch code {
 	case concludedCode:
 		return numericMetric(1), nil
@@ -116,7 +120,17 @@ func (s *Store) calculateMetric(ctx context.Context, scope Scope, code string, q
 	case registrationsCode:
 		return s.calculateMatchdayRegistrations(ctx, scope)
 	case measuredSessionCode:
-		return s.calculateMeasuredSessionDuration(ctx, scope)
+		return measuredSession, nil
+	case activeHoursCode:
+		if measuredSession.Numerator == nil {
+			return measuredSession, nil
+		}
+		hours := *measuredSession.Numerator / 3600
+		return metricValue{Status: measuredSession.Status, Reason: measuredSession.Reason, Value: &hours}, nil
+	case gameStartsCode:
+		return s.calculateObservedGameStarts(ctx, scope)
+	case impressionsCode:
+		return s.calculateMeasuredImpressions(ctx, scope)
 	case durationCode:
 		return s.calculateLegacyDuration(ctx, scope)
 	}

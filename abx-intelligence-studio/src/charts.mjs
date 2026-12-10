@@ -24,7 +24,7 @@ export function statusLabel(status, lang) {
 
 export function unitLabel(unit, lang) {
   const known = {
-    count: lang === 'it' ? 'conteggio' : 'count', percent: '%', seconds: 's', minutes: 'min',
+    count: lang === 'it' ? 'conteggio' : 'count', percent: '%', seconds: 's', minutes: 'min', hours: 'h',
     percentage_points: 'pp', points: lang === 'it' ? 'punti' : 'points', ratio: lang === 'it' ? 'rapporto' : 'ratio',
   };
   return known[unit] ?? unit;

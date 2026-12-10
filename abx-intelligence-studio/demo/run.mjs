@@ -14,6 +14,7 @@ const [games, ballots, openings, arrivals, conversion, registrations, duration, 
   'acquisition.matchday_registrations', 'engagement.measured_session_duration', 'mvp.observed_unique_voters',
 ];
 const season = { from: '2025-01-01', to: '2025-09-01' };
+const volumes = ['sponsor.measured_impressions', 'gaming.observed_game_starts', 'engagement.measured_active_hours'];
 const january = { from: '2025-01-01', to: '2025-02-01' };
 const february = { from: '2025-02-01', to: '2025-03-01' };
 const clubs = ['Albatros Volley', 'Aurora Basket'];
@@ -42,7 +43,7 @@ const cases = [
   {
     slug: 'matchday', objective: 'Quali ingressi misurati e quali segnali di partecipazione descrivono la singola gara?',
     plan: { organizations: [clubs[0]], period: january, eventIds: [1000],
-      metrics: [ballots, uniqueVoters, openings, arrivals, conversion, registrations, duration], approvedMetrics: ['visitors'] },
+      metrics: [ballots, uniqueVoters, openings, arrivals, conversion, registrations, duration, ...volumes], approvedMetrics: ['visitors'] },
     spec(dataset) {
       const votes = row(dataset, ballots);
       const qr = row(dataset, conversion);
@@ -56,10 +57,17 @@ const cases = [
       assert.equal(active.value, 12);
       assert.equal(signed.value, 16);
       assert.equal(approved?.value, 82);
+      const observedVolumes = dataset.registryVersion === 'abx-analytics-2a.3' ? volumes.map(code => row(dataset, code)) : [];
+      if (observedVolumes.length) {
+        assert.deepEqual(observedVolumes.map(item => item.value), [24, 12, 0.04]);
+        assert.deepEqual(observedVolumes.map(item => item.status), ['published', 'partial', 'partial']);
+      }
       return template({ title: 'Dentro il matchday', subtitle: 'Acquisizione, voto e attenzione misurata', audience: 'Responsabile matchday', sections: [
         section('La gara in sintesi',
           note('evidence', `Il sistema ha misurato ${reference(votes)} schede e una conversione dei QR gestiti pari a ${reference(qr)}. La permanenza attiva osservata è ${reference(active)}.`),
           grid('kpi', 'Segnali principali', [point('Schede ricevute', votes), point('Registrazioni attribuite', signed), point('Tempo attivo misurato', active)])),
+        ...(observedVolumes.length ? [section('Volumi misurati', grid('kpi', 'Sponsor, gioco e tempo attivo', observedVolumes.map((item, index) =>
+          point(['Impression sponsor misurate', 'Avvii di gioco osservati', 'Ore attive misurate'][index], item))))] : []),
         section('Dal QR alla pagina', graphic('funnel', 'Aperture e arrivi confermati', track('QR gestiti', [
           point('Aperture', qr, { component: 'denominator' }), point('Arrivi confermati', qr, { component: 'numerator' }),
         ])), note('interpretation', 'Il funnel misura il percorso tracciato dal link gestito. L’arrivo confermato indica una pagina raggiunta.', [qr.id])),
@@ -201,7 +209,7 @@ try {
       if (!catalog) {
         catalog = studio(['discover', '--connection', connection]);
         assert.equal(catalog.tools.length, 9);
-        assert.equal(catalog.registryVersion, 'abx-analytics-2a.2');
+        assert.equal(catalog.registryVersion, 'abx-analytics-2a.3');
         assert.equal(catalog.sourceProfile, 'synthetic_fixture');
       }
       const plan = {

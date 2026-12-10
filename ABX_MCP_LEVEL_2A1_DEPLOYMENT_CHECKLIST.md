@@ -24,3 +24,9 @@ La checklist prepara la promozione dei componenti esistenti. Intelligence Studio
 - Sospendere la promozione se firma o profilo sono rifiutati, le metriche divergono, il servizio risponde fuori scope o il carico supera la soglia operativa approvata. Bloccare l’accesso prima della diagnosi se fallisce la verifica founder-only.
 - Ripromuovere con meccanismo atomico l’ultimo derivato integro e compatibile. Attendere o verificare la rilettura HTTP e riaprire lo stdio. Se occorre ripristinare il vecchio binario, ripristinare prima un registro compatibile. Conservare immutati i file serviti mentre i processi li usano.
 - Confermare con i due trasporti il digest di generazione, la freschezza e le proiezioni. Conservare la versione fallita in area privata per la diagnosi compatibilmente con la policy di retention. Riprendere il timer e la delivery solo dopo aver verificato il puntatore e il gate di compatibilità.
+
+## Promozione del registro `abx-analytics-2a.3`
+
+- [ ] Preparare il derivato `analytics_minimized` con il producer aggiornato, partendo da una sorgente già autorizzata. Verificare che conservi solo gli aggregati. Il reader aggiornato legge sia `2a.1` sia `2a.2`, perciò le copie precedenti restano utilizzabili come rollback.
+- [ ] Attestare il reader aggiornato con la generazione di transizione prima di promuovere `2a.3`. Per SSH controllare il binario effettivo e la directory risolta dal launcher. L’alias che serve uno snapshot della Fase 1 richiede sia il nuovo reader sia il derivato tipizzato.
+- [ ] Dopo la promozione, verificare `analytics_metric_definition_version`, `snapshot_generation_id` e `acquired_through`. Interrogare `sponsor.measured_impressions`, `gaming.observed_game_starts` e `engagement.measured_active_hours` sulle gare Joy Volley del 25 ottobre, 1° novembre e 15 novembre 2026. Riportare gli stati di copertura prima di usare i numeri nel PDF per la società. [Registro](ABX_METRIC_REGISTRY.md)

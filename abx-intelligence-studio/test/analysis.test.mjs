@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { analyze, validateAnalysis } from '../src/analysis.mjs';
+import { formatValue } from '../src/charts.mjs';
 import { assertDataset, validateDataset } from '../src/validate.mjs';
 
 const generation = 'generation-analytics-a';
@@ -45,6 +46,20 @@ function issue(input, code, plan) {
   assert.equal(validation.valid, false);
   assert.ok(validation.errors.some((entry) => entry.code === code));
 }
+
+test('adds measured event hours, preserves partial coverage and renders the unit', () => {
+  const hours = { ...sum, code: 'engagement.measured_active_hours', unit: 'hours', source: 'engagement_report_signals' };
+  const one = observation(hours, 1, { value: 0.25 }, { status: 'partial' });
+  const two = observation(hours, 2, { value: 0.5 }, { status: 'partial' });
+  const plan = [{ id: 'active-hours', op: 'aggregate', metric: hours.code, orgId: 1 }];
+  const result = analyze(dataset([hours], [one, two]), plan).results[0];
+  assert.equal(result.value, 0.75);
+  assert.equal(result.status, 'partial');
+  assert.equal(formatValue(result.value, 'hours', 'it'), '0,75 h');
+  issue(dataset([hours], [{ ...one, value: -1 }]), 'invalid_value');
+  const protectedCell = observation(hours, 2, {}, { status: 'suppressed' });
+  assert.equal(analyze(dataset([hours], [one, protectedCell]), plan).results[0].status, 'suppressed');
+});
 
 test('dataset zero, missing, source version, privacy and cross-reference validation', async () => {
   const zero = observation(sum, 1, { value: 0 });

@@ -31,6 +31,7 @@ CREATE TABLE tracking_events (event_id INTEGER, organization_id INTEGER);
 CREATE TABLE page_engagements (event_id INTEGER, device_id TEXT, duration_seconds INTEGER);
 CREATE TABLE matchday_api_requests (event_id INTEGER);
 CREATE TABLE matchday_qr_arrivals (organization_id INTEGER, event_id INTEGER, landed_at TEXT);
+CREATE TABLE sponsor_measured_exposures (club_id INTEGER, match_id INTEGER, impression INTEGER, audience_key TEXT);
 
 INSERT INTO organizations VALUES
     (1, 'club-sintetico-pilot', 'Pallavolo', 1, 0, NULL),
@@ -49,6 +50,11 @@ INSERT INTO engagement_report_signals VALUES (101, 'page_view', 'synthetic-1', '
 WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 12)
 INSERT INTO engagement_report_signals
 SELECT 101, 'active_time', 'synthetic-'||n, 'session-1', '2025-03-03T18:00:10Z', '{"seconds":10}' FROM seq;
+WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 12)
+INSERT INTO engagement_report_signals
+SELECT 101, 'game_started', 'synthetic-'||n, 'session-1', '2025-03-03T18:00:10Z', '{"game_id":"tap","round_id":"round-'||n||'"}' FROM seq;
+WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 24)
+INSERT INTO sponsor_measured_exposures SELECT 1, 101, 1, 'synthetic-'||((n-1)%12) FROM seq;
 INSERT INTO tracking_events VALUES (101, 1);
 WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 12)
 INSERT INTO page_engagements SELECT 101, 'synthetic-' || n, 30 + n FROM seq;

@@ -41,6 +41,7 @@ var publisherColumns = map[string][]string{
 	"fan_profiles":               {"id", "organization_id", "registration_pending"},
 	"fan_matchday_registrations": {"fan_id", "organization_id", "event_id"},
 	"engagement_report_signals":  {"name", "metadata", "device_key", "session_id", "occurred_at"},
+	"sponsor_measured_exposures": {"club_id", "match_id", "impression", "audience_key"},
 }
 
 func authorize(action sqlite.AuthorizerActionCode, a, b, database, origin string) sqlite.AuthorizerReturnCode {

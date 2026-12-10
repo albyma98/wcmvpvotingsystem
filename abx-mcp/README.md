@@ -132,6 +132,8 @@ Il publisher notturno aggiunge fatti per gare concluse, schede MVP, conversione 
 
 Il registro Level 2A.1 aggiunge votanti con attribuzione diretta verificata, registrazioni matchday, aperture e arrivi dei QR gestiti e tempo medio delle sessioni attive misurate. Il dizionario MCP indica i codici della generazione attiva; si può omettere `metric_codes` nella serie per usare tutte le definizioni disponibili. Le pagine evento possono essere più brevi con più metriche. Il conteggio dei votanti con attribuzione diretta resta per singola gara. `get_report_coverage` distingue ora stati dei report e copertura dei fatti materializzati.
 
+Il registro `abx-analytics-2a.3` aggiunge impression sponsor misurate, avvii di gioco osservati e ore attive misurate. Per il report usa `sponsor.measured_impressions`, `gaming.observed_game_starts` e `engagement.measured_active_hours`. I tool restano gli stessi. Il reader aggiornato legge anche le generazioni `2a.1` e `2a.2`. Per ottenere i dati aziendali serve ripubblicare uno snapshot con il producer aggiornato e collegarlo al reader già compatibile. Le fonti storiche possono restituire celle mancanti, parziali o soppresse. [Registro delle metriche](../ABX_METRIC_REGISTRY.md)
+
 | Tool | Input | Dati restituiti |
 | --- | --- | --- |
 | `get_report_coverage` | `org_id`, `periodo`, `profiles?`, `page?` | Conteggio eventi Live eleggibili, pagina con stato per profilo, versione del report e numero di metriche pubblicabili. |

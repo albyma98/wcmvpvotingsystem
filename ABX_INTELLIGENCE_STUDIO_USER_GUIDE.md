@@ -41,6 +41,8 @@ I report aziendali stanno in `abx-intelligence-studio/reports/`. Una run conserv
 
 ## Leggere correttamente i risultati
 
+Con il registro `abx-analytics-2a.3` puoi chiedere un riepilogo per società con votazioni MVP, impression sponsor misurate, avvii di gioco osservati e ore attive misurate. Specifica le gare e il destinatario. Studio usa la copertura di ciascun valore per decidere quali totali presentare. [Registro delle metriche](ABX_METRIC_REGISTRY.md)
+
 - Le date sono incluse a sinistra ed escluse a destra, nel calendario Europe/Rome. Per l’intera stagione il collector divide la richiesta in finestre disgiunte di massimo 90 giorni; i mesi completi restano interi. Per le ultime gare usa `lastEvents` entro una finestra dichiarata.
 - Le medie pesate usano componenti pubblicate. Unici per gara, coorti soppresse e mesi senza osservazioni mantengono lo stato di origine. KPI materializzati e KPI Engagement Report approvati hanno identificatori distinti. I risultati numerici hanno riferimenti nella sezione delle fonti.
 - Se la generazione cambia con un piano fissato, aggiorna discovery e definizioni e parti con una run nuova. Se un codice manca, restringi il report alle evidenze disponibili e documenta la domanda aperta. Un errore di accesso non dimostra l’assenza di dati.

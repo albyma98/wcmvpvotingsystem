@@ -85,7 +85,7 @@ func NewServer(store *Store, logger *log.Logger) *mcp.Server {
 		[]string{"events", "analytics_report_coverage"}, func(in reportCoverageInput) Scope { return Scope{OrgID: in.OrgID} }, store.getReportCoverage)
 	register(server, s, "get_matchday_kpis", "KPI materializzati di una gara Live conclusa e confronto compatibile opzionale.",
 		object(properties{"org_id": id, "event_id": id,
-			"sections":     selection([]string{"direction", "mvp", "acquisition", "engagement"}),
+			"sections":     selection([]string{"direction", "mvp", "acquisition", "engagement", "gaming", "sponsor"}),
 			"metric_codes": selection(metricCodes), "compare": enumeration([]string{"none", "previous"})}, "org_id", "event_id"),
 		[]string{"events", "analytics_event_facts"}, func(in matchdayInput) Scope { return in.Scope }, store.getMatchdayKPIs)
 	register(server, s, "get_metric_series", "Serie per gara conclusa o mese civile, con regole di aggregazione per metrica.",

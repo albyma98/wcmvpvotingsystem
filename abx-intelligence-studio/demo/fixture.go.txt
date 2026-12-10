@@ -95,6 +95,8 @@ func main() {
 				exec("INSERT INTO page_engagements VALUES (?, ?, ?)", event, browser, 30+idx%5+i)
 				if idx%6 != 2 && idx != 11 {
 					exec("INSERT INTO engagement_report_signals VALUES (?, 'active_time', ?, 'synthetic-session', ?, ?)", event, browser, start.Add(15*time.Second).Format(time.RFC3339), fmt.Sprintf(`{"seconds":%d}`, 12+idx%4))
+					exec("INSERT INTO engagement_report_signals VALUES (?, 'game_started', ?, 'synthetic-session', ?, ?)", event, browser, stamp, fmt.Sprintf(`{"game_id":"tap","round_id":"round-%d"}`, i))
+					exec("INSERT INTO sponsor_measured_exposures VALUES (?,?,1,?), (?,?,1,?)", org, event, browser, org, event, browser)
 				}
 			}
 			if idx%6 != 2 {

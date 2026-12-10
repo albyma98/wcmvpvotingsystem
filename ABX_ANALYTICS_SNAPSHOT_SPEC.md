@@ -18,13 +18,15 @@ Mobile Access e Pilot rifiutano profili assenti/incompatibili prima di aprire il
 
 | Tabella | Grano | Contenuto |
 |---|---|---|
-| `analytics_generation_metadata` | Una riga | Versione schema 2 e registro corrente `abx-analytics-2a.2`. I reader correnti accettano anche `abx-analytics-2a.1`. La definizione completa vive nel registro Go e non si duplica nel database. |
+| `analytics_generation_metadata` | Una riga | Versione schema 2 e registro corrente `abx-analytics-2a.3`. I reader correnti accettano anche `abx-analytics-2a.1` e `abx-analytics-2a.2`. La definizione completa vive nel registro Go. |
 | `analytics_event_facts` | Società, evento concluso, codice | Stato e motivo, valore e componenti pubblicabili. PK composta senza rowid, lettura scoped con bind. Non contiene chiavi tecniche, interazioni o osservazioni grezze. |
 | `analytics_report_coverage` | Società, evento Live, profilo | Disponibilità dell’ultima approvazione compatibile con lo stesso selettore Level 1, informazioni di versione e numero celle pubblicabili. Lo scan delle revisioni avviene a pubblicazione, anche quando la versione è incompatibile. |
 
 Il format Level 1 conserva la proiezione di schede e team sintetici già necessaria alle query esistenti, i marker delle fonti osservate e i soli aggregati ammessi per le approvazioni. I KPI nuovi sono fatti numerici separati. I QR e le osservazioni legacy alimentano gli aggregati offline, senza creare tabelle di accessi o device nell’artefatto. La soppressione avviene prima della scrittura dei fatti; anche una lettura diretta dei fatti non ricostruisce le componenti soppresse da una diversa colonna del registro.
 
 Il Level 2A.1 mantiene lo schema fisico 2. Il producer può leggere le associazioni dirette di voto e registrazione e le chiavi browser/sessione dei segnali attivi nella sola copia di lavoro. I fatti derivati non replicano questi campi. Un vecchio registro dichiara solo le metriche effettivamente supportate nella propria generazione e restituisce `metric_requires_newer_registry` se viene richiesto esplicitamente un codice introdotto dopo. Il dizionario espone i codici supportati per la generazione aperta.
+
+Il registro `2a.3` conserva lo schema fisico. Il producer riusa gli intervalli attivi già calcolati per la durata media, legge gli avvii `game_started` e somma le impression del ledger sponsor. Le chiavi browser, round e audience servono alla deduplicazione e alle soglie nella copia di lavoro. Il derivato conserva i soli valori aggregati o gli stati di copertura. [Proiezione dei volumi](abx-mcp/internal/founder/analytics_report_volumes.go)
 
 ## Provenienza e generazioni
 

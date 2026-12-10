@@ -158,7 +158,7 @@ function checkComponents(observation, metric, path, issue) {
     return;
   }
   if (!Number.isFinite(value) || (unit === 'count' && (!Number.isSafeInteger(value) || value < 0)) ||
-    (unit === 'percent' && (value < 0 || value > 100)) || (unit === 'seconds' && value < 0)) {
+    (unit === 'percent' && (value < 0 || value > 100)) || (['seconds', 'minutes', 'hours'].includes(unit) && value < 0)) {
     issue(path + '.value', 'invalid_value', 'Il valore pubblicabile non rispetta la sua unità.');
   }
   if (numerator === undefined && denominator === undefined && metric?.aggregation !== 'weighted_ratio') return;
