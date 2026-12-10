@@ -320,7 +320,7 @@ onUnmounted(() => {
                   </span>
                   <span class="cd-tile-copy">
                     <strong>{{ tile.label }}</strong>
-                    <small v-if="tile.sub">{{ tile.sub }}</small>
+                    <small v-if="tile.sub" :class="{ 'cd-photo-count': tile.id === 'gallery' }">{{ tile.sub }}</small>
                     <b aria-hidden="true">{{ tile.kind === 'team' ? 'APRI' : 'VEDI' }} <i>›</i></b>
                   </span>
                 </a>
@@ -494,7 +494,7 @@ onUnmounted(() => {
     --tile-depth: 3px;
     display: grid;
     gap: 8px;
-    padding: 9px 12px;
+    padding: 16px 12px;
     border-radius: 18px;
   }
   .cd-hero-top { gap: 6px }
@@ -516,7 +516,7 @@ onUnmounted(() => {
   .cd-breaking span { font-size: 10px; line-height: 1.2 }
   .cd-breaking i { font-size: 14px; line-height: 1 }
   .cd-body { gap: 8px }
-  .cd-match { min-height: 54px; padding: 8px 10px; border-radius: 14px }
+  .cd-match { min-height: 60px; padding: 11px 10px; border-radius: 14px }
   .cd-match-head { gap: 8px; font-size: 8px; line-height: 1.2 }
   .cd-versus { gap: 6px; margin: 5px 0 2px; font-size: clamp(11px, 2.8vw, 14px); line-height: 1.15 }
   .cd-versus b { font-size: 16px; line-height: 1 }
@@ -531,11 +531,11 @@ onUnmounted(() => {
   .cd-tile-copy > b { display: none }
 }
 @media (max-width: 900px) and (max-height: 700px) {
-  .cd-identity small, .cd-tile-copy > small { display: none }
+  .cd-identity small, .cd-tile-copy > small:not(.cd-photo-count) { display: none }
 }
 @media (max-width: 900px) and (max-height: 640px) {
   .cd-shell { gap: 8px }
-  .cd-hero { padding: 6px 9px; gap: 4px }
+  .cd-hero { padding: 12px 9px; gap: 4px }
   .cd-identity p { display: none }
   .cd-tile { padding: 7px }
 }
@@ -562,7 +562,7 @@ onUnmounted(() => {
   .cd-tile-copy > strong { font-size: 14px }
 }
 @media (min-width: 901px) and (max-height: 500px) {
-  .cd-identity small, .cd-tile-copy > small, .cd-tile-copy > b { display: none }
+  .cd-identity small, .cd-tile-copy > small:not(.cd-photo-count), .cd-tile-copy > b { display: none }
   .cd-match { min-height: 54px; padding: 8px 10px }
   .cd-versus { margin: 4px 0 }
   .cd-tile { padding: 7px }

@@ -36,6 +36,7 @@ export function clubTeamCategory(team) {
 
 export function clubDashboardTiles(data = {}) {
   const teams = data.teams ?? []
+  const photoCount = data.gallery?.length ?? 0
   const categories = new Map(teams.map(team => [team, clubTeamCategory(team)]))
   const featuredTeams = clubGalleryCategories.map(({ id }) =>
     teams.find(team => categories.get(team) === id),
@@ -49,7 +50,10 @@ export function clubDashboardTiles(data = {}) {
     }
     const item = { ...tile, path: panels[tile.id], label: tile.id === 'sponsors' ? 'Sponsor' : tile.label }
     return tile.id === 'matches'
-      ? [item, { id: 'gallery', kind: 'link', path: 'galleria', label: 'Galleria' }]
+      ? [item, {
+          id: 'gallery', kind: 'link', path: 'galleria', label: 'Galleria',
+          sub: `${photoCount} ${photoCount === 1 ? 'fotografia' : 'fotografie'}`,
+        }]
       : [item]
   })
 }
