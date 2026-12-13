@@ -385,7 +385,7 @@
             <div class="sheet-title">Shop Tifoso</div>
             <div class="sheet-sub">Oggetti digitali per vivere e ricordare la partita</div>
           </div>
-          <button class="close" type="button" @click="closeSheets">✕</button>
+          <button class="close" type="button" aria-label="Chiudi Shop Tifoso" @click="closeSheets">✕</button>
         </div>
         <div class="sheet-body">
           <div class="shop-balance"><span>Saldo disponibile</span><b>{{ totalCoins }} <span class="coin" aria-hidden="true"></span></b></div>
@@ -2730,6 +2730,8 @@ watch(
   flex-direction: column;
   position: relative;
   overflow: hidden;
+  /* Restoring focus during sheet entry must not scroll the entire phone. */
+  overflow: clip;
 }
 
 .home-scroll {
