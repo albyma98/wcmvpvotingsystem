@@ -243,7 +243,7 @@ async function submit(mode) {
   font-size: 12px;
   font-weight: 850;
 }
-.abx-stories-cta:hover { background: #fff0d4; }
+@media (hover: hover) { .abx-stories-cta:hover { background: #fff0d4; } }
 .abx-stories-cta span { font-size: 15px; }
 .abx-stories-art {
   position: absolute;

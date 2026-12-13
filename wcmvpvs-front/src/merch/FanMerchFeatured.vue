@@ -44,7 +44,7 @@ const action = computed(() => {
   text-align: start;
   cursor: pointer;
 }
-.featured-merch:hover { border-color: var(--red-text); }
+@media (hover: hover) { .featured-merch:hover { border-color: var(--red-text); } }
 .featured-merch img {
   flex: none;
   width: clamp(64px, 20vw, 84px);

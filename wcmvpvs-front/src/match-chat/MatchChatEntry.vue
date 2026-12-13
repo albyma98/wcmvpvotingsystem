@@ -82,7 +82,7 @@ function verify() {
   text-align: left;
   cursor: pointer;
 }
-.match-chat-trigger:hover { border-color: var(--red-text); }
+@media (hover: hover) { .match-chat-trigger:hover { border-color: var(--red-text); } }
 .match-chat-icon, .match-chat-chevron { width: 19px; height: 19px; flex: none; color: var(--red-text); }
 .match-chat-copy { display: grid; flex: 1; min-width: 0; gap: 2px; font-size: .875rem; }
 .match-chat-copy b { font-weight: 800; }

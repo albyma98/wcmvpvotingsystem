@@ -1,7 +1,7 @@
 <template>
   <div class="cento-root" :style="themeStyle">
-    <div class="phone" :inert="isHomeLoading || Boolean(homeVoteFlight)" :aria-hidden="isHomeLoading || Boolean(homeVoteFlight) || undefined" :aria-busy="isHomeLoading">
-      <div class="home-scroll" :class="{ 'has-sponsors': sponsors.length > 0 }">
+    <div ref="phoneEl" class="phone" :inert="isHomeLoading || Boolean(homeVoteFlight)" :aria-hidden="isHomeLoading || Boolean(homeVoteFlight) || undefined" :aria-busy="isHomeLoading">
+      <div class="home-scroll" :inert="Boolean(activeSheet)" @click.capture="rememberSheetTrigger" :class="{ 'has-sponsors': sponsors.length > 0 }">
         <header class="topbar">
           <div class="club">
             <div class="club-logo" :class="{ 'has-logo': homeLogoUrl }">
@@ -18,7 +18,9 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>
             </button>
             <button ref="walletEl" class="wallet" :class="{ 'wallet-pulse': walletPulse }" type="button" :aria-label="`Apri wallet e movimenti, ${totalCoins} monete`" @click="openHomeAction('wallet')">
-              <span class="coin" aria-hidden="true"></span> <span>{{ totalCoins }}</span>
+              <span class="coin" aria-hidden="true"></span>
+              <span class="wallet-amount" :key="totalCoins" :class="walletMotion"
+                @animationend="walletMotion = ''" @animationcancel="walletMotion = ''">{{ totalCoins }}</span>
             </button>
             <button ref="fanStoriesFocusFallback" class="profile-btn" type="button" :aria-label="isRegistered ? 'Profilo tifoso' : 'Accedi o crea il profilo tifoso'" @click="openHomeAction('profile')">
               <FanAvatar v-if="isRegistered" :name="profileNickname" :framed="equippedFrame === 'club_frame'" :size="40" />
@@ -44,7 +46,9 @@
             </div>
             <div v-else class="mvp-heading">
               <h1 id="home-mvp-title" ref="homeMvpTitle" tabindex="-1">Chi è il tuo MVP?</h1>
-              <span class="mvp-status" :class="{ 'is-open': canVote }">{{ mvpStatusLabel }}</span>
+              <span class="mvp-status" :class="{ 'is-open': canVote }">
+                <Transition name="fan-swap"><span :key="mvpStatusLabel">{{ mvpStatusLabel }}</span></Transition>
+              </span>
             </div>
             <Transition name="mvp-collapse" @before-leave="measureMvpCollapse">
               <div v-if="!showHomeVoteReceipt" class="mvp-content">
@@ -87,7 +91,10 @@
           <div class="home-shortcuts">
             <button ref="homePlayButton" class="home-shortcut" :class="{ 'is-vote-next': highlightPlay && !matchConcluded && eventState?.is_active !== false }" type="button" @click="openHomeAction('earn')">
               <span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m13 2-9 12h6l-1 8 9-12h-6l1-8Z"/></svg></span>
-              <span class="shortcut-copy"><b>Gioca</b><span>{{ highlightPlay && featuredMission ? 'Continua a guadagnare monete' : 'Sfide e quiz' }}</span></span>
+              <span class="shortcut-copy">
+                <b>Gioca</b>
+                <Transition name="fan-swap"><span :key="playSubtitle">{{ playSubtitle }}</span></Transition>
+              </span>
             </button>
             <FanMerchLink class="home-shortcut" :slug="organizationSlug" :event-id="eventId" :matchday-ready="initialDataReady" sheet include-featured
               @open="openMerchShop" @featured="featuredMerch = $event">
@@ -104,7 +111,9 @@
           <Transition name="home-slot" mode="out-in" @after-enter="onFeedbackThanksEntered">
             <section v-if="hasFeedbackSurvey && !hasSubmittedFeedback" key="inline-feedback" :ref="observeFeedbackInvitation" class="feedback-cta feedback-inline" aria-labelledby="inline-feedback-title" :aria-busy="feedbackSaving">
               <h2 id="inline-feedback-title">La tua voce conta</h2>
-              <h3 id="inline-feedback-question" ref="feedbackQuestionTitle" tabindex="-1">{{ activeFeedbackQuestion.title }}</h3>
+              <h3 id="inline-feedback-question" ref="feedbackQuestionTitle" tabindex="-1">
+                <Transition name="fan-swap"><span :key="activeFeedbackQuestion.id">{{ activeFeedbackQuestion.title }}</span></Transition>
+              </h3>
               <div v-if="activeFeedbackQuestion.id === 'suggestion'" class="feedback-suggestion">
                 <textarea v-model="feedbackSuggestion" maxlength="80" rows="2" aria-labelledby="inline-feedback-question" :disabled="feedbackSaving" />
                 <small>{{ feedbackSuggestion.length }}/80</small>
@@ -125,7 +134,9 @@
                 <button v-if="feedbackStep > 0" type="button" :disabled="feedbackSaving" @click="previousFeedbackQuestion">Indietro</button>
                 <template v-if="activeFeedbackQuestion.id === 'suggestion'">
                   <button v-if="feedbackQuestions.length > 1" type="button" :disabled="feedbackSaving" @click="answerFeedbackInline('')">Salta</button>
-                  <button type="button" :disabled="feedbackSaving || (feedbackQuestions.length === 1 && !feedbackSuggestion.trim())" @click="answerFeedbackInline(feedbackSuggestion)">{{ feedbackSaving ? 'Salvataggio…' : 'Invia' }}</button>
+                  <button type="button" :disabled="feedbackSaving || (feedbackQuestions.length === 1 && !feedbackSuggestion.trim())" @click="answerFeedbackInline(feedbackSuggestion)">
+                    <Transition name="fan-swap"><span :key="feedbackSaving">{{ feedbackSaving ? 'Salvataggio…' : 'Invia' }}</span></Transition>
+                  </button>
                 </template>
               </div>
             </section>
@@ -175,7 +186,7 @@
         </main>
       </div>
 
-      <section v-if="sponsors.length" class="sponsors" aria-labelledby="home-partners-title" :inert="Boolean(activeSheet || activeGameId)">
+      <section v-if="sponsors.length" class="sponsors" aria-labelledby="home-partners-title" :inert="Boolean(activeSheet || leavingSheets.size || activeGameId)">
         <h2 id="home-partners-title" class="sponsors-head">PARTNER UFFICIALI</h2>
         <div class="sponsor-grid">
           <SponsorBanner
@@ -265,9 +276,9 @@
           <div class="sheet-title">{{ celebrationKind === 'vote' ? 'Voto registrato' : 'Sfida completata!' }}</div>
           <button class="close" type="button" aria-label="Chiudi conferma voto" @click="closeSheets">✕</button>
         </div>
-        <div ref="voteResultEl" class="sheet-body vote-result" :class="{ 'is-mvp-result': celebrationKind === 'vote' && activeSheet === 'vote-result' }">
+        <div ref="voteResultEl" class="sheet-body vote-result" :class="{ 'is-mvp-result': celebrationKind === 'vote' && sheetRendered('vote-result') }">
           <div class="vote-result-summary">
-            <FanMvpCelebration v-if="celebrationKind === 'vote' && activeSheet === 'vote-result'" :key="voteRevealRevision" :player="votedPlayerCard" :club-logo-url="homeLogoUrl" compact />
+            <FanMvpCelebration v-if="celebrationKind === 'vote' && sheetRendered('vote-result')" :key="voteRevealRevision" :player="votedPlayerCard" :club-logo-url="homeLogoUrl" compact />
             <span v-else class="vote-result-avatar" aria-hidden="true">{{ progress.unlocked ? '🏅' : '🎉' }}</span>
             <div class="vote-result-copy">
               <h2>{{ celebrationKind === 'vote' ? `Hai votato ${displayVotedName || 'il tuo MVP'}!` : `${celebrationName} completato!` }}</h2>
@@ -322,7 +333,7 @@
               :ref="(element) => observeReportMission(element, mission)"
               class="mission-card"
               :class="{ 'is-completed': !mission.repeatable && (doneKeys.includes(mission.key) || (mission.key === 'vote' && hasVoted)) }"
-              :style="{ '--mission-delay': `${index * 25}ms` }"
+              :style="{ '--mission-delay': `calc(${index} * var(--fan-stagger))` }"
               type="button"
               :title="mission.title"
               :disabled="matchConcluded || (mission.opensMvp && !canVote) || (mission.key === 'quiz' && !quizAvailable)"
@@ -381,7 +392,7 @@
           <p v-if="isLoadingWallet" class="sheet-empty" role="status">Caricamento catalogo…</p>
           <p v-if="walletError" class="sheet-empty error" role="alert">{{ walletError }} <button type="button" class="journey-next" @click="loadWallet">Riprova</button></p>
           <p v-if="shopMessage" class="shop-message" role="status">{{ shopMessage }}</p>
-          <div v-if="activeSheet === 'spend'" class="shop-gallery">
+          <div v-if="sheetRendered('spend')" class="shop-gallery">
             <article v-for="item in catalog" :key="item.key" class="shop-item">
               <button class="shop-artwork" :class="item.kind" type="button" :aria-label="`Guarda ${item.title}`" :disabled="shopBusy" @click="previewCollectible(item)">
                 <template v-if="item.kind === 'frame'"><FanAvatar :name="profileNickname" framed :size="146" /><span class="shop-wear-preview"><FanAvatar :name="profileNickname" framed :size="32" /><b>{{ profileNickname }}</b></span></template>
@@ -399,7 +410,7 @@
       <div class="sheet collectible-sheet" :class="{ open: activeSheet === 'collectible' }" role="dialog" :aria-modal="activeSheet === 'collectible' ? 'true' : undefined" :aria-label="selectedCollectible?.title || 'Il tuo oggetto'" :aria-hidden="activeSheet !== 'collectible'" :inert="activeSheet !== 'collectible'">
         <div class="grabber"></div>
         <div class="sheet-head"><div><div class="sheet-title">{{ selectedCollectible?.title }}</div><div class="sheet-sub" role="status">{{ isCollectibleNew ? 'Aggiunta alla tua collezione!' : isCollectiblePreview ? 'Anteprima' : 'Nella tua collezione' }}</div></div><button type="button" class="close" aria-label="Chiudi oggetto" @click="closeCollectible">✕</button></div>
-        <div v-if="selectedCollectible && activeSheet === 'collectible'" class="sheet-body collectible-body">
+        <div v-if="selectedCollectible && sheetRendered('collectible')" class="sheet-body collectible-body">
           <div :key="collectibleRevealRevision" class="collectible-stage" :class="{ 'is-new': isCollectibleNew, 'is-frame': selectedCollectible.kind === 'frame' }">
             <template v-if="selectedCollectible.kind === 'frame'"><FanAvatar :name="profileNickname" framed :size="210" /><b class="collectible-fan-name">{{ profileNickname }}</b><span class="collectible-club-name">{{ homeName }}</span></template>
             <FanMatchCard v-else :memory="selectedCollectible" :club-name="homeName" :club-logo-url="homeLogoUrl" :sport="organizationSport" />
@@ -498,7 +509,7 @@
         </div>
         <div ref="profileBodyEl" class="sheet-body profile-body">
           <a v-if="organizationSlug" class="merch-orders-link" :href="`/${encodeURIComponent(organizationSlug)}/new/orders`">I miei ordini e prenotazioni <span aria-hidden="true">→</span></a>
-          <FanCollectionPanel v-if="activeSheet === 'profile'" :nickname="profileNickname" :club-name="homeName" :club-logo-url="homeLogoUrl" :sport="organizationSport" :registered="isRegistered" :collection="hasLoadedCollection ? collection : null" :loading="isLoadingWallet" :busy="shopBusy" :error="walletError" @equip="equipCollectionItem" @open-shop="openSheet('spend')" @inspect="inspectCollectible">
+          <FanCollectionPanel v-if="sheetRendered('profile')" :nickname="profileNickname" :club-name="homeName" :club-logo-url="homeLogoUrl" :sport="organizationSport" :registered="isRegistered" :collection="hasLoadedCollection ? collection : null" :loading="isLoadingWallet" :busy="shopBusy" :error="walletError" @equip="equipCollectionItem" @open-shop="openSheet('spend')" @inspect="inspectCollectible">
             <template #identity-action>
               <button class="profile-edit" type="button" :aria-expanded="isNicknameEditorOpen" aria-controls="profile-nickname-editor" @click="toggleNicknameEditor">{{ isNicknameEditorOpen ? 'Annulla' : 'Modifica nickname' }}</button>
             </template>
@@ -923,6 +934,7 @@ const voteResultEl = ref(null);
 const voteBonusEl = ref(null);
 const walletPulse = ref(false);
 const coinFlights = ref([]);
+
 let coinAnimationTimer;
 let coinAnimationRevision = 0;
 let journeyRewardRevision = 0;
@@ -934,6 +946,54 @@ let liveRequestEventId = null;
 const doneKeys = ref([]); // missioni completate (persistite per evento)
 
 const activeSheet = ref('');
+const phoneEl = ref(null);
+const leavingSheets = ref(new Set());
+const sheetRendered = (id) => activeSheet.value === id || leavingSheets.value.has(id);
+let sheetTrigger = null;
+
+function rememberSheetTrigger(event) {
+  // Safari doesn't necessarily focus a button when tapped.
+  sheetTrigger = event.target.closest('.home-shortcut, .platform-info-button, .wallet, .profile-btn, .rank-link, .lottery-shortcut, .mvp-secondary, .mvp-action');
+}
+
+// An exiting sheet ignores pointer events but still covers the footer. Keep it
+// inert for sponsor measurement and retain lazy bodies until the exit finishes.
+watch(activeSheet, async (current, previous, onCleanup) => {
+  const phone = phoneEl.value;
+  if (!phone) return;
+  let superseded = false;
+  onCleanup(() => { superseded = true; });
+  const outgoing = phone.querySelector('.sheet.open');
+  if (outgoing) leavingSheets.value.add(previous);
+  leavingSheets.value.delete(current);
+  await nextTick();
+  if (outgoing) {
+    const exit = outgoing.getAnimations?.().find(animation => animation.transitionProperty === 'transform');
+    const release = () => {
+      if (!isDisposed && activeSheet.value !== previous && !outgoing.classList.contains('open')) {
+        leavingSheets.value.delete(previous);
+      }
+    };
+    if (exit) exit.finished.then(release, release);
+    else release();
+  }
+  if (superseded || isDisposed || isHomeLoading.value || isRegistrationOpen.value || activeGameId.value) return;
+  if (current) {
+    const panel = phone.querySelector('.sheet.open');
+    if (panel && !panel.contains(document.activeElement)) {
+      panel.tabIndex = -1;
+      panel.focus({ preventScroll: true });
+    }
+  } else {
+    const trigger = previous === 'info' ? platformInfoTriggerRef.value
+      : sheetTrigger?.isConnected ? sheetTrigger : homePlayButton.value;
+    sheetTrigger = null;
+    // A follow-up action (e.g. recap → feedback) may already have moved focus.
+    if (!phone.querySelector('.home-scroll')?.contains(document.activeElement)) {
+      trigger?.focus({ preventScroll: true });
+    }
+  }
+});
 const platformInfoTriggerRef = ref(null);
 const platformInfoRef = ref(null);
 const profileBodyEl = ref(null);
@@ -952,6 +1012,20 @@ const feedbackThanks = ref(false);
 const feedbackThanksTitle = ref(null);
 let feedbackThanksTimer;
 const homePlayButton = ref(null);
+
+// The number always renders the confirmed balance. Only defer its accent during the inline flight.
+const walletMotion = ref('');
+let visibleBalance = 0;
+watch([totalCoins, isHomeLoading, () => props.presentationReady, homeVoteFlight, walletPulse],
+  ([balance, loading, ready, flying, pulsing], [, wasLoading, wasReady]) => {
+    walletMotion.value = '';
+    if (!loading && ready && flying) return;
+    const hydrated = ready && wasReady && !loading && !wasLoading;
+    if (hydrated && !pulsing && activeSheet.value !== 'vote-result' && balance !== visibleBalance && !prefersReducedMotion()) {
+      walletMotion.value = balance > visibleBalance ? 'is-credit' : 'is-debit';
+    }
+    visibleBalance = balance;
+  });
 
 // Registry giochi reali (titolo + reward indicativa mostrata nella lista).
 const volleyballGameIds = ['volley-rush', 'setter-pro', 'monster-block'];
@@ -1051,6 +1125,7 @@ const featuredMission = computed(() => {
   const unplayed = missions.filter((mission) => !doneKeys.value.includes(mission.key));
   return unplayed.find((mission) => mission.key === 'quiz') || unplayed[0] || missions[0] || null;
 });
+const playSubtitle = computed(() => highlightPlay.value && featuredMission.value ? 'Continua a guadagnare monete' : 'Sfide e quiz');
 const finalMvpLabel = computed(() => {
   const winners = liveEvent.value?.mvp || [];
   return matchConcluded.value && winners.length ? winners.map((player) => `${player.first_name} ${player.last_name}`.trim()).join(' · ') : 'MVP del pubblico';
@@ -2613,6 +2688,7 @@ watch(
 );
 </script>
 
+<style src="../assets/fan-motion.css"></style>
 <style scoped>
 .cento-root {
   position: fixed;
@@ -2748,6 +2824,16 @@ watch(
   color: var(--ink);
   cursor: pointer;
 }
+.wallet-amount { min-width: 2ch; text-align: center; }
+@media (prefers-reduced-motion: no-preference) {
+  .wallet-amount:is(.is-credit, .is-debit) { animation: balance-change var(--fan-spatial) var(--fan-out); }
+  .wallet-amount.is-debit { --balance-y: -4px; }
+}
+@keyframes balance-change {
+  from { opacity: .58; transform: translateY(var(--balance-y, 4px)) scale(.96); }
+  55% { opacity: 1; transform: translateY(0) scale(1.09); }
+  to { transform: none; }
+}
 .coin {
   width: 17px;
   height: 17px;
@@ -2778,7 +2864,7 @@ watch(
 .merch-orders-link:focus-visible { outline: 2px solid var(--red-text); outline-offset: 2px; }
 .platform-info-button { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 3px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .platform-info-button svg { width: 22px; height: 22px; }
-.platform-info-button:hover, .platform-info-button[aria-expanded=true] { color: var(--red-text); background: var(--red-soft); }
+.platform-info-button[aria-expanded=true] { color: var(--red-text); background: var(--red-soft); }
 .platform-info-button:focus-visible, .platform-info-actions button:focus-visible, .platform-info-sheet .close:focus-visible { outline: 3px solid var(--red-text); outline-offset: 3px; }
 .profile-btn {
   width: 44px;
@@ -2795,14 +2881,9 @@ watch(
   align-items: center;
   justify-content: center;
   box-shadow: none;
-  transition: transform 0.12s ease, border-color 0.15s ease;
 }
-.profile-btn:active {
-  transform: translateY(2px);
-  box-shadow: none;
-}
-.profile-btn:hover {
-  border-color: var(--red);
+@media (hover: hover) {
+  .platform-info-button:hover { color: var(--red-text); background: var(--red-soft); }
 }
 .guest-avatar { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--red-line); border-radius: 50%; background: var(--red-soft); color: var(--red-text); }
 .guest-avatar svg { width: 24px; height: 24px; }
@@ -2971,7 +3052,7 @@ watch(
 }
 .home-shortcut { min-height: 72px; flex-wrap: wrap; }
 .shortcut-copy { flex: 1 1 4.5rem; }
-.home-shortcut:hover, .rank-link:hover { border-color: var(--red-text); }
+@media (hover: hover) { .home-shortcut:hover, .rank-link:hover { border-color: var(--red-text); } }
 .home-icon {
   display: grid;
   place-items: center;
@@ -3257,11 +3338,9 @@ watch(
   place-items: center;
   padding: 2px;
   font: 1.4rem/1 system-ui;
-  transition: transform .12s ease, background-color .12s ease;
 }
 .feedback-inline button[aria-pressed='true'] { border-color: #29221e; background: #ffdf93; }
 .feedback-inline button:disabled { cursor: wait; }
-.feedback-emoji-options button:active { transform: scale(.95); }
 .home-dashboard .feedback-inline button:focus-visible,
 .home-dashboard .feedback-inline textarea:focus-visible { outline-color: var(--on-primary); }
 .feedback-answer-options { display: grid; gap: 5px; }
@@ -3351,8 +3430,7 @@ watch(
 .home-slot-enter-from, .home-slot-leave-to { opacity: 0; transform: translateY(4px); }
 @media (prefers-reduced-motion: reduce) {
   .mvp-receipt.is-new, .home-shortcut.is-vote-next { animation: none; }
-  .mvp-collapse-leave-active, .feedback-emoji-options button { transition: none; }
-  .feedback-emoji-options button:active { transform: none; }
+  .mvp-collapse-leave-active { transition: none; }
   .feedback-celebration__art::before, .feedback-celebration__seal, .feedback-celebration__seal path, .feedback-celebration__copy { animation: none; }
   .feedback-celebration__confetti { display: none; }
 }
@@ -3434,7 +3512,7 @@ watch(
   backdrop-filter: blur(3px);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.22s ease;
+  transition: opacity var(--fan-spatial) var(--fan-out);
 }
 .overlay.open {
   opacity: 1;
@@ -3455,10 +3533,12 @@ watch(
   display: flex;
   flex-direction: column;
   transform: translateY(105%);
-  transition: transform 0.28s cubic-bezier(0.32, 0.72, 0.28, 1);
+  transition: transform var(--fan-spatial) var(--fan-out), visibility 0s var(--fan-spatial);
   box-shadow: 0 -8px 30px rgba(35, 22, 26, 0.18);
 }
 .sheet.open {
+  z-index: 102;
+  transition-delay: 0s;
   visibility: visible;
   pointer-events: auto;
   transform: translateY(0);
@@ -3589,8 +3669,8 @@ watch(
   transform: translateY(2px);
   box-shadow: none;
 }
-.row-item:hover {
-  border-color: var(--red-line);
+@media (hover: hover) {
+  .row-item:hover { border-color: var(--red-line); }
 }
 .row-item:disabled {
   opacity: 0.5;

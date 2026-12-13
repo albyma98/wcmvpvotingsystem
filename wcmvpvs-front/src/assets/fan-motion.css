@@ -1,0 +1,41 @@
+/* Only the matchday home owns these primitives. Child components inherit the tokens. */
+.cento-root {
+  --fan-press: 100ms;
+  --fan-fast: 150ms;
+  --fan-state: 200ms;
+  --fan-spatial: 300ms;
+  --fan-reward: 640ms;
+  --fan-stagger: 25ms;
+  --fan-ease: cubic-bezier(.4, 0, .2, 1);
+  --fan-out: cubic-bezier(.2, .75, .2, 1);
+  --fan-spring: cubic-bezier(.2, .85, .3, 1.18);
+}
+
+/* The new label participates in layout and accessibility immediately. */
+.cento-root .home-scroll .fan-swap-leave-active { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .cento-root .fan-swap-enter-active {
+    display: block;
+    transition: opacity var(--fan-fast) var(--fan-ease), transform var(--fan-state) var(--fan-out);
+  }
+  .cento-root .fan-swap-enter-from { opacity: .25; transform: translateY(3px); }
+
+  .cento-root .home-scroll :is(.home-shortcut, .wallet, .profile-btn, .platform-info-button,
+    .match-chat-trigger, .rank-link, .abx-stories-cta, .feedback-inline button) {
+    position: relative;
+    transition: transform var(--fan-state) var(--fan-spring),
+      background-color var(--fan-fast) var(--fan-ease), border-color var(--fan-fast) var(--fan-ease);
+  }
+  .cento-root .home-scroll :is(.home-shortcut, .wallet, .profile-btn, .platform-info-button,
+    .match-chat-trigger, .rank-link, .abx-stories-cta, .feedback-inline button):enabled:active {
+    transform: translateY(1px) scale(.98);
+    transition: transform var(--fan-press) var(--fan-out);
+  }
+  /* Keep the original edges clickable while the surface is compressed. */
+  .cento-root .home-scroll :is(.home-shortcut, .wallet, .profile-btn, .platform-info-button,
+    .match-chat-trigger, .rank-link, .abx-stories-cta, .feedback-inline button):enabled:active::after {
+    content: '';
+    position: absolute;
+    inset: calc(-1.1% - 1px) -1.1%;
+  }
+}

@@ -19,10 +19,13 @@
       >
         <div
           class="mvp-carousel__player"
+          @animationend="finishFoil($event, slot)"
+          @animationcancel="finishFoil($event, slot)"
           :class="{
             'is-focused': focusedIndex === index && selectedPlayerId === player.id,
             'is-selected': selectedPlayerId === player.id,
             'has-confirm': showsConfirm(player, slot),
+            'has-foil': foilSlot === slot && selectedPlayerId === player.id && !submitting,
           }"
         >
           <button
@@ -50,7 +53,11 @@
                 :aria-label="submitting ? 'Invio del voto…' : `Conferma voto per ${player.fullName || player.name}`"
                 :disabled="disabled || !canConfirm"
                 @click="confirm(player, slot)"
-              >{{ submitting ? 'Invio…' : 'Conferma' }}</button>
+              >
+                <Transition name="fan-swap">
+                  <span :key="submitting">{{ submitting ? 'Invio…' : 'Conferma' }}</span>
+                </Transition>
+              </button>
             </template>
           </FanPlayerCard>
         </div>
@@ -87,6 +94,28 @@ const slots = computed(() => {
     return { player: props.players[index], index, cycle };
   });
 });
+// Only the settled physical slot gets a reflection, never its loop copies.
+const foilSlot = ref(null);
+let lastFoilId = null;
+let scrolling = false;
+function revealFoil() {
+  const slot = centeredSlot.value;
+  const id = slots.value[slot]?.player.id;
+  if (scrolling || !id || id !== props.selectedPlayerId || id === lastFoilId || props.disabled) return;
+  lastFoilId = id;
+  // Don't leave a pending reflection for a later change of motion preference.
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  foilSlot.value = slot;
+}
+function finishFoil(event, slot) {
+  if (foilSlot.value === slot && event.animationName.startsWith('foil-pass')) foilSlot.value = null;
+}
+watch(() => props.submitting, (pending) => { if (pending) foilSlot.value = null; });
+watch(() => props.selectedPlayerId, () => {
+  foilSlot.value = null;
+  if (!scrolling && targetSlot === null && centeredSlot.value === nearestSlot()) revealFoil();
+}, { flush: 'post' });
+
 let scrollFrame = 0;
 let scrollTimer;
 let targetSlot = null;
@@ -152,6 +181,7 @@ function startBrowsing() {
 function updateCenteredPlayer(slotIndex) {
   const slot = slots.value[slotIndex];
   if (!slot) return;
+  if (foilSlot.value !== slotIndex) foilSlot.value = null;
   centeredSlot.value = slotIndex;
   if (focusedIndex.value === slot.index) return;
   focusedIndex.value = slot.index;
@@ -160,6 +190,7 @@ function updateCenteredPlayer(slotIndex) {
 
 function updateFocus() {
   if (!track.value) return;
+  scrolling = true;
   if (!('onscrollend' in track.value)) {
     clearTimeout(scrollTimer);
     scrollTimer = setTimeout(settleScroll, 150);
@@ -181,6 +212,8 @@ function settleScroll() {
     centeredSlot.value = loopPadding.value + slot.index;
     centerSlot(centeredSlot.value, false);
   }
+  scrolling = false;
+  revealFoil();
 }
 
 function move(direction) {
@@ -221,6 +254,8 @@ function select(player, slot, smooth = true) {
 
 watch(() => props.players.map((player) => player.id), (ids, previousIds) => {
   if (ids.length === previousIds.length && ids.every((id, index) => id === previousIds[index])) return;
+  foilSlot.value = null;
+  lastFoilId = null;
   const previous = ids.indexOf(previousIds[focusedIndex.value]);
   focusedIndex.value = previous >= 0 ? previous : Math.max(0, ids.indexOf(props.votedPlayerId));
   centeredSlot.value = loopPadding.value + focusedIndex.value;
@@ -337,6 +372,29 @@ onBeforeUnmount(() => {
   outline-offset: 2px;
 }
 .mvp-carousel__confirm:focus-visible { outline-offset: -2px; }
+/* The flight measures .fan-player-card. Tilt only the portrait inside its fixed mask. */
+@media (prefers-reduced-motion: no-preference) {
+  .has-foil :deep(.mvp-player-portrait) {
+    animation: portrait-settle var(--fan-reward) var(--fan-out);
+  }
+  .has-foil :deep(.mvp-player-card::after) {
+    content: '';
+    position: absolute;
+    inset: 0 0 37%;
+    pointer-events: none;
+    background: linear-gradient(112deg, transparent 26%, #c7f7ff26 42%, #fff8df73 50%, #fff4 53%, transparent 70%);
+    animation: foil-pass var(--fan-reward) var(--fan-ease) both;
+  }
+}
+@keyframes foil-pass {
+  0% { opacity: 0; transform: translateX(-82%); }
+  36% { opacity: .8; }
+  100% { opacity: 0; transform: translateX(86%); }
+}
+@keyframes portrait-settle {
+  0%, 100% { transform: perspective(420px) rotateY(0); }
+  35% { transform: perspective(420px) rotateY(-3deg); }
+}
 @media (prefers-reduced-motion: reduce) {
   .mvp-carousel__player { transition: none; }
 }

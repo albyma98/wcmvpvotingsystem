@@ -888,6 +888,86 @@ test('failed vote shows an error and grants nothing', async (t) => {
   assert.notEqual(state.activeSheet.value, 'vote-result');
 });
 
+test('a closing earn sheet still covers the sponsor footer until its transform finishes', async (t) => {
+  const { state, scope } = fixture();
+  t.after(() => scope.stop());
+  state.activeSheet.value = 'earn';
+  await Vue.nextTick();
+
+  const exit = deferred();
+  const sheet = {
+    classList: { contains: () => false },
+    getAnimations: () => [{ transitionProperty: 'transform', finished: exit.promise }],
+  };
+  state.phoneEl.value = { querySelector: selector => selector === '.sheet.open' ? sheet : null };
+  state.activeSheet.value = '';
+  await flush();
+  assert.equal(state.leavingSheets.value.has('earn'), true);
+  exit.resolve();
+  await flush();
+  assert.equal(state.leavingSheets.value.size, 0);
+});
+
+test('wallet motion ignores hydration and unchanged balances, then follows the latest confirmed delta', async (t) => {
+  const { state, scope } = fixture({}, { props: { presentationReady: true } });
+  t.after(() => scope.stop());
+  state.setCoins(85);
+  state.isHomeLoading.value = false;
+  await Vue.nextTick();
+  assert.equal(state.walletMotion.value, '');
+
+  state.setCoins(95);
+  await Vue.nextTick();
+  assert.equal(state.walletMotion.value, 'is-credit');
+  state.setCoins(70);
+  await Vue.nextTick();
+  assert.equal(state.walletMotion.value, 'is-debit');
+  state.walletMotion.value = ''; // animationend
+  state.setCoins(70);
+  await Vue.nextTick();
+  assert.equal(state.walletMotion.value, '');
+});
+
+test('reduced motion consumes confirmed wallet changes without queuing a later accent', async (t) => {
+  const { state, scope, window } = fixture({}, { props: { presentationReady: true } });
+  t.after(() => scope.stop());
+  window.matchMedia = () => ({ matches: true });
+  state.isHomeLoading.value = false;
+  await Vue.nextTick();
+  state.setCoins(95);
+  await Vue.nextTick();
+  assert.equal(state.totalCoins.value, 95);
+  assert.equal(state.walletMotion.value, '');
+
+  window.matchMedia = () => ({ matches: false });
+  state.setCoins(90);
+  await Vue.nextTick();
+  assert.equal(state.walletMotion.value, 'is-debit');
+});
+
+test('wallet motion waits for the inline landing and yields to existing coin celebrations', async (t) => {
+  const { state, scope } = fixture({}, { props: { presentationReady: true } });
+  t.after(() => scope.stop());
+  state.isHomeLoading.value = false;
+  await Vue.nextTick();
+  state.homeVoteFlight.value = { source: null };
+  state.setCoins(10);
+  await Vue.nextTick();
+  assert.equal(state.totalCoins.value, 10);
+  assert.equal(state.walletMotion.value, '');
+  state.homeVoteFlight.value = null;
+  await Vue.nextTick();
+  assert.equal(state.walletMotion.value, 'is-credit');
+
+  state.walletPulse.value = true;
+  state.setCoins(25);
+  await Vue.nextTick();
+  assert.equal(state.walletMotion.value, '');
+  state.walletPulse.value = false;
+  await Vue.nextTick();
+  assert.equal(state.walletMotion.value, '');
+});
+
 test('inline MVP confirms explicitly, keeps retryable selection and shows only confirmed coins', async (t) => {
   const result = deferred();
   const reward = deferred();
