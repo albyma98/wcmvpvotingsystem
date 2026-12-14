@@ -39,3 +39,13 @@
     inset: calc(-1.1% - 1px) -1.1%;
   }
 }
+
+/* Only newly available content enters. Keep tracked placements outside. */
+@media (prefers-reduced-motion: no-preference) {
+  .cento-root .fan-reveal {
+    animation: fan-content-in var(--fan-state) var(--fan-out);
+  }
+  @keyframes fan-content-in {
+    from { opacity: 0; transform: translateY(4px); }
+  }
+}

@@ -45,17 +45,17 @@
     </template>
     <template v-else-if="appView === 'newui-cento'">
       <FanHomeSplash
-        v-if="isFanHomeLoading || !hasSplashMinimumElapsed"
+        v-if="!fanPresented" :key="organizationSlug"
         :colors="fanHomeBrand.colors"
         :logo-url="fanHomeBrand.logoUrl"
         :name="fanHomeBrand.name"
         @minimum-duration-elapsed="hasSplashMinimumElapsed = true"
       />
       <FanLiveCento
-        :inert="!hasSplashMinimumElapsed"
-        :aria-hidden="!hasSplashMinimumElapsed || undefined"
-        :initial-data-ready="hasCheckedActiveEvent && !isFetchingActiveEvent && !isHydratingNewUiVote"
-        :presentation-ready="hasSplashMinimumElapsed"
+        :inert="!fanPresented"
+        :aria-hidden="!fanPresented || undefined"
+        :initial-data-ready="hasCheckedActiveEvent && !isFetchingActiveEvent"
+        :presentation-ready="fanPresented"
         :organization-slug="organizationSlug"
         :event-id="resolvedEventId"
         :team-name="newUiTeamName"
@@ -69,7 +69,7 @@
         :active-event="activeEvent"
         :active-event-error="activeEventError"
         @retry-active-event="fetchActiveEvent"
-        @loading-change="isFanHomeLoading = $event"
+        @vote-restored="restoreFanVote"
         @brand-change="fanHomeBrand = $event"
         @feature-select="handleNewUiFeatureSelect"
       />
@@ -139,9 +139,16 @@
 
 <script setup>
 import { computed, defineAsyncComponent, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import VoteScreen from './components/VoteScreen.vue';
-import LiveExperienceHome from './views/LiveExperienceHome.vue';
-import NewUiVoteModal from './components/NewUiVoteModal.vue';
+import FanEntryError from './components/FanEntryError.vue';
+
+// These entries used to be part of the shell, whose failure already had a
+// reload action. Keep that recovery path if an old chunk is no longer served.
+function lazyFanEntry(loader) {
+  return defineAsyncComponent({ loader, errorComponent: FanEntryError, timeout: 15000 });
+}
+const VoteScreen = lazyFanEntry(() => import('./components/VoteScreen.vue'));
+const LiveExperienceHome = lazyFanEntry(() => import('./views/LiveExperienceHome.vue'));
+const NewUiVoteModal = lazyFanEntry(() => import('./components/NewUiVoteModal.vue'));
 import FanHomeSplash from './components/FanHomeSplash.vue';
 
 // Dev playground components
@@ -197,10 +204,9 @@ const activeEvent = ref(null);
 const activeEventError = ref(false);
 const isFetchingActiveEvent = ref(false);
 const hasCheckedActiveEvent = ref(false);
-const isFanHomeLoading = ref(true);
 const hasSplashMinimumElapsed = ref(false);
 const fanHomeBrand = ref({});
-const isHydratingNewUiVote = ref(false);
+const fanPresented = computed(() => hasSplashMinimumElapsed.value && Boolean(fanHomeBrand.value.colors));
 
 const pathSegments = computed(() =>
   currentPath.value
@@ -492,6 +498,43 @@ function handleNewUiPlayerVoted(player) {
   newUiRegistrationPromptSignal.value += 1;
 }
 
+function storedRosterPlayer(players, playerId) {
+  const selected = players.find((player) => Number(player?.id) === Number(playerId));
+  if (!selected) {
+    return null;
+  }
+  const fullName = [String(selected?.first_name || '').trim(), String(selected?.last_name || '').trim()]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  return sanitizeStoredPlayer({
+    id: Number(selected.id),
+    name: fullName,
+    lastName: String(selected?.last_name || '').trim(),
+    number: selected?.jersey_number == null ? '' : String(selected.jersey_number),
+    avatar: String(selected?.image_url || '').trim(),
+  });
+}
+
+// /new already requests both the roster and vote status. Keep the existing
+// storage format, and never erase a saved selection on a failed status read.
+function restoreFanVote({ eventId, playerId, hasVoted, players }) {
+  if (appView.value !== 'newui-cento' || eventId !== resolvedEventId.value) return;
+  const stored = readStoredVotedPlayer(eventId);
+  if (!hasVoted) {
+    newUiSelectedPlayer.value = null;
+    writeStoredVotedPlayer(eventId, null);
+  } else if (stored?.id === playerId) {
+    newUiSelectedPlayer.value = stored;
+  } else {
+    const player = storedRosterPlayer(players, playerId);
+    if (player) {
+      newUiSelectedPlayer.value = player;
+      writeStoredVotedPlayer(eventId, player);
+    }
+  }
+}
+
 async function fetchNewUiPlayerById(playerId) {
   if (!playerId) {
     return null;
@@ -500,22 +543,7 @@ async function fetchNewUiPlayerById(playerId) {
   try {
     const { data } = await apiClient.get('/public/players');
     const players = Array.isArray(data?.players) ? data.players : Array.isArray(data) ? data : [];
-    const selected = players.find((player) => Number(player?.id) === Number(playerId));
-    if (!selected) {
-      return null;
-    }
-
-    const fullName = [String(selected?.first_name || '').trim(), String(selected?.last_name || '').trim()]
-      .filter(Boolean)
-      .join(' ')
-      .trim();
-    return sanitizeStoredPlayer({
-      id: Number(selected.id),
-      name: fullName,
-      lastName: String(selected?.last_name || '').trim(),
-      number: selected?.jersey_number == null ? '' : String(selected.jersey_number),
-      avatar: String(selected?.image_url || '').trim(),
-    });
+    return storedRosterPlayer(players, playerId);
   } catch (error) {
     console.error('Impossibile caricare il giocatore votato per newui', error);
     return null;
@@ -529,13 +557,15 @@ async function hydrateNewUiVote() {
   }
 
   const eventId = resolvedEventId.value;
+  const view = appView.value;
+  const slug = organizationSlug.value;
   const storedPlayer = readStoredVotedPlayer(eventId);
   if (storedPlayer) {
     newUiSelectedPlayer.value = storedPlayer;
   }
 
   const voteStatus = await fetchVoteStatus(eventId);
-  if (eventId !== resolvedEventId.value || !isNewUiLikeView(appView.value)) return;
+  if (eventId !== resolvedEventId.value || view !== appView.value || slug !== organizationSlug.value) return;
   if (!voteStatus?.ok || !voteStatus.hasVoted || !voteStatus.playerId) {
     if (!voteStatus?.hasVoted) {
       newUiSelectedPlayer.value = null;
@@ -549,7 +579,7 @@ async function hydrateNewUiVote() {
   }
 
   const playerFromApi = await fetchNewUiPlayerById(voteStatus.playerId);
-  if (eventId !== resolvedEventId.value || !isNewUiLikeView(appView.value)) return;
+  if (eventId !== resolvedEventId.value || view !== appView.value || slug !== organizationSlug.value) return;
   if (playerFromApi) {
     newUiSelectedPlayer.value = playerFromApi;
     writeStoredVotedPlayer(eventId, playerFromApi);
@@ -573,7 +603,7 @@ async function fetchActiveEvent() {
   hasCheckedActiveEvent.value = false;
   try {
     const matchday = view === 'newui-cento';
-    const { data } = await apiClient.get('/active-event', matchday ? { params: { matchday: '1' } } : undefined);
+    const { data } = await apiClient.get('/active-event', matchday ? { params: { matchday: '1' }, timeout: 9000 } : undefined);
     if (!stillCurrent()) return;
     if (matchday) {
       setMatchdayObservation(slug, Number(data?.id), data?.matchday_grant);
@@ -644,7 +674,6 @@ onBeforeUnmount(() => {
 watch([appView, organizationSlug], ([view]) => {
   setMatchdayObservation('', 0, '');
   activeEvent.value = null;
-  isFanHomeLoading.value = true;
   hasSplashMinimumElapsed.value = false;
   fanHomeBrand.value = {};
   if (view === 'public' || isNewUiLikeView(view)) {
@@ -655,16 +684,10 @@ watch([appView, organizationSlug], ([view]) => {
 });
 
 watch(
-  [appView, resolvedEventId],
-  async (value, previous, onCleanup) => {
-    let current = true;
-    onCleanup(() => { current = false; });
-    isHydratingNewUiVote.value = true;
-    try {
-      await hydrateNewUiVote();
-    } finally {
-      if (current) isHydratingNewUiVote.value = false;
-    }
+  [appView, resolvedEventId, organizationSlug],
+  ([view]) => {
+    if (view === 'newui-cento') newUiSelectedPlayer.value = null;
+    else void hydrateNewUiVote();
   },
   { immediate: true },
 );

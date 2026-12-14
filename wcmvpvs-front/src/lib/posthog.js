@@ -1,27 +1,26 @@
-import posthog from 'posthog-js';
 import { getOrCreateDeviceId } from '../deviceId';
 
 const POSTHOG_HOST = 'https://eu.i.posthog.com';
 
-let initialized = false;
+let posthog;
 let initFailed = false;
 
 function isNewFanExperience() {
   return typeof window !== 'undefined' && /^\/(?:[^/]+\/)?new(?:\/|$)/.test(window.location.pathname);
 }
 
-function isUntrackedPage() {
+export function isUntrackedPage() {
   return isNewFanExperience() ||
     (typeof window !== 'undefined' && /^\/admin\/master\/(?:crm|new\/fan-stories)(?:\/|$)/.test(window.location.pathname));
 }
 
-export function initPostHog() {
+export function initPostHog(sdk) {
   if (isUntrackedPage()) {
     stopPostHogOnUntrackedPage();
     return null;
   }
-  if (initialized || initFailed) {
-    return initialized ? posthog : null;
+  if (posthog || initFailed) {
+    return posthog || null;
   }
 
   const apiKey = import.meta.env.VITE_POSTHOG_KEY;
@@ -34,7 +33,7 @@ export function initPostHog() {
   }
 
   try {
-    posthog.init(apiKey, {
+    sdk.init(apiKey, {
       api_host: POSTHOG_HOST,
       autocapture: false,
       capture_pageview: false,
@@ -53,7 +52,7 @@ export function initPostHog() {
         }
       },
     });
-    initialized = true;
+    posthog = sdk;
     return posthog;
   } catch (error) {
     initFailed = true;
@@ -63,11 +62,11 @@ export function initPostHog() {
 }
 
 export function getPostHog() {
-  return initialized && !isUntrackedPage() ? posthog : null;
+  return Boolean(posthog) && !isUntrackedPage() ? posthog : null;
 }
 
 export function isPostHogReady() {
-  return initialized && !isUntrackedPage();
+  return Boolean(posthog) && !isUntrackedPage();
 }
 
 export function stopPostHogForNewExperience() {
@@ -75,5 +74,5 @@ export function stopPostHogForNewExperience() {
 }
 
 export function stopPostHogOnUntrackedPage() {
-  if (initialized && isUntrackedPage()) posthog.stopSessionRecording?.();
+  if (posthog && isUntrackedPage()) posthog.stopSessionRecording?.();
 }

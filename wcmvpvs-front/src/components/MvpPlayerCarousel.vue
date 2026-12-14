@@ -41,6 +41,7 @@
           <FanPlayerCard
             class="mvp-carousel__art"
             :player="player"
+            :loading="slot === centeredSlot ? 'eager' : 'lazy'"
             :club-logo-url="clubLogoUrl"
             :selected="votedPlayerId === player.id"
             :aria-hidden="!showsConfirm(player, slot) || undefined"
