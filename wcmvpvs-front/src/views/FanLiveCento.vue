@@ -1,15 +1,22 @@
 <template>
-  <div class="cento-root" :style="themeStyle">
-    <div ref="phoneEl" class="phone" :inert="isHomeLoading || Boolean(homeVoteFlight)" :aria-hidden="isHomeLoading || Boolean(homeVoteFlight) || undefined" :aria-busy="isHomeLoading">
-      <div class="home-scroll" :inert="Boolean(activeSheet)" @click.capture="rememberSheetTrigger" :class="{ 'has-sponsors': sponsors.length > 0 }">
+  <div class="cento-root" :class="{ 'is-preparing': !presentationReady }" :style="themeStyle">
+    <div ref="phoneEl" class="phone" :inert="Boolean(homeVoteFlight)" :aria-hidden="Boolean(homeVoteFlight) || undefined">
+      <span v-if="isHomeLoading" class="sr-only" role="status">Caricamento della partita…</span>
+      <section v-if="sessionError" class="fan-recovery" role="alert">
+        <p>Non è stato possibile verificare la sessione. Controlla la connessione.</p>
+        <button type="button" class="mvp-action" @click="bootstrap">Riprova</button>
+      </section>
+      <div v-show="!sessionError" class="home-scroll" :inert="isHomeLoading || Boolean(activeSheet)" :aria-busy="isHomeLoading"
+        @pointerdown.capture.passive="merchReveal.press" @click.capture="rememberSheetTrigger" :class="{ 'has-sponsors': sponsors.length > 0 }">
         <header class="topbar">
           <div class="club">
             <div class="club-logo" :class="{ 'has-logo': homeLogoUrl }">
-              <img v-if="homeLogoUrl" :src="homeLogoUrl" :alt="homeName" />
+              <img v-if="homeLogoUrl" fetchpriority="high" decoding="async" :src="homeLogoUrl" :alt="homeName" />
               <template v-else>{{ homeBadge }}</template>
             </div>
             <div class="club-name">
-              <b>{{ homeName }}</b>
+              <FanSkeleton v-if="isHomeLoading && !organizationName && !activeEvent?.organization_name" />
+              <b v-else>{{ homeName }}</b>
               <span v-if="opponentLabel">{{ opponentLabel }}</span>
             </div>
           </div>
@@ -17,9 +24,11 @@
             <button ref="platformInfoTriggerRef" class="platform-info-button" type="button" aria-label="Informazioni e istruzioni" title="Come funziona ArenaBoostX" aria-haspopup="dialog" aria-controls="fan-platform-info" :aria-expanded="activeSheet === 'info'" @click="openPlatformInfo">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>
             </button>
-            <button ref="walletEl" class="wallet" :class="{ 'wallet-pulse': walletPulse }" type="button" :aria-label="`Apri wallet e movimenti, ${totalCoins} monete`" @click="openHomeAction('wallet')">
+            <button ref="walletEl" class="wallet" :class="{ 'wallet-pulse': walletPulse }" type="button" :aria-label="isWalletReady ? `Apri wallet e movimenti, ${totalCoins} monete` : 'Apri wallet'" @click="openHomeAction('wallet')">
               <span class="coin" aria-hidden="true"></span>
-              <span class="wallet-amount" :key="totalCoins" :class="walletMotion"
+              <FanSkeleton v-if="isHomeLoading && !isWalletReady" kind="balance" />
+              <span v-else-if="!isWalletReady" aria-hidden="true">—</span>
+              <span v-else class="wallet-amount" :key="totalCoins" :class="walletMotion"
                 @animationend="walletMotion = ''" @animationcancel="walletMotion = ''">{{ totalCoins }}</span>
             </button>
             <button ref="fanStoriesFocusFallback" class="profile-btn" type="button" :aria-label="isRegistered ? 'Profilo tifoso' : 'Accedi o crea il profilo tifoso'" @click="openHomeAction('profile')">
@@ -46,15 +55,19 @@
             </div>
             <div v-else class="mvp-heading">
               <h1 id="home-mvp-title" ref="homeMvpTitle" tabindex="-1">Chi è il tuo MVP?</h1>
-              <span class="mvp-status" :class="{ 'is-open': canVote }">
+              <FanSkeleton v-if="checkingSession" />
+              <span v-else class="mvp-status" :class="{ 'is-open': canVote }">
                 <Transition name="fan-swap"><span :key="mvpStatusLabel">{{ mvpStatusLabel }}</span></Transition>
               </span>
             </div>
             <Transition name="mvp-collapse" @before-leave="measureMvpCollapse">
               <div v-if="!showHomeVoteReceipt" class="mvp-content">
-                <template v-if="canVote">
-                  <p v-if="isLoadingPlayers || isLoadingVoteStatus" role="status">Caricamento votazione…</p>
-                  <template v-else-if="playersError || voteStatusError">
+                <div v-if="checkingSession || (canVote && (isLoadingPlayers || isLoadingVoteStatus))" role="status">
+                  <span class="sr-only">Caricamento votazione…</span>
+                  <FanSkeleton kind="roster" />
+                </div>
+                <template v-else-if="canVote">
+                  <template v-if="playersError || voteStatusError">
                     <p role="alert">{{ playersError || voteStatusError }}</p>
                     <button class="mvp-action" type="button" @click="playersError ? loadPlayers() : loadVoteStatus()">Riprova</button>
                   </template>
@@ -62,6 +75,7 @@
                   <template v-else>
                     <p>{{ homeMvpPlayers.length > 1 ? 'Scorri e conferma dalla card.' : 'Seleziona la card, poi premi «Conferma».' }}</p>
                     <MvpPlayerCarousel
+                      class="fan-reveal"
                       :key="walletScope()"
                       ref="homeMvpCarousel"
                       :players="homeMvpPlayers"
@@ -85,26 +99,27 @@
                 </template>
               </div>
             </Transition>
-            <button v-if="eventId && journey.pendingVoteBonus" class="journey-next" type="button" :disabled="isSavingCoins" @click="retryVoteBonus">{{ isSavingCoins ? 'Salvataggio…' : 'Riprova a salvare il bonus voto' }}</button>
+            <button v-if="!checkingSession && eventId && journey.pendingVoteBonus" class="journey-next" type="button" :disabled="isSavingCoins" @click="retryVoteBonus">{{ isSavingCoins ? 'Salvataggio…' : 'Riprova a salvare il bonus voto' }}</button>
           </section>
 
           <div class="home-shortcuts">
-            <button ref="homePlayButton" class="home-shortcut" :class="{ 'is-vote-next': highlightPlay && !matchConcluded && eventState?.is_active !== false }" type="button" @click="openHomeAction('earn')">
+            <button ref="homePlayButton" @pointerdown="prepareCatalog" @focus="prepareCatalog" class="home-shortcut" :class="{ 'is-vote-next': highlightPlay && !matchConcluded && eventState?.is_active !== false }" type="button" @click="openHomeAction('earn')">
               <span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m13 2-9 12h6l-1 8 9-12h-6l1-8Z"/></svg></span>
               <span class="shortcut-copy">
                 <b>Gioca</b>
                 <Transition name="fan-swap"><span :key="playSubtitle">{{ playSubtitle }}</span></Transition>
               </span>
             </button>
-            <FanMerchLink class="home-shortcut" :slug="organizationSlug" :event-id="eventId" :matchday-ready="initialDataReady" sheet include-featured
+            <FanMerchLink v-if="initialDataReady" class="home-shortcut" :slug="organizationSlug" :event-id="eventId" :matchday-ready="initialDataReady" sheet include-featured
+              :before-reveal="merchReveal.wait"
               @open="openMerchShop" @featured="featuredMerch = $event">
               <span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l2 13H3L5 8Z"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span>
               <span class="shortcut-copy"><b>Shop</b><span>Merch ufficiale</span></span>
             </FanMerchLink>
           </div>
-          <FanMerchFeatured v-if="featuredMerch" :product="featuredMerch" @open="openMerchShop" />
+          <FanMerchFeatured v-if="featuredMerch" class="fan-reveal" :product="featuredMerch" @open="openMerchShop" />
 
-          <FanStoriesEntry :slug="organizationSlug" :registered="isRegistered"
+          <FanStoriesEntry v-if="sessionChecked" :slug="organizationSlug" :registered="isRegistered"
             :visible="presentationReady && !isHomeLoading && !activeSheet && !activeGameId && !isRegistrationOpen && !homeVoteFlight"
             :profile-host="fanStoriesProfileHost" :focus-fallback="fanStoriesFocusFallback" />
 
@@ -186,7 +201,8 @@
         </main>
       </div>
 
-      <section v-if="sponsors.length" class="sponsors" aria-labelledby="home-partners-title" :inert="Boolean(activeSheet || leavingSheets.size || activeGameId)">
+      <button v-if="sponsorError && !sponsors.length" class="partners-retry" type="button" :inert="Boolean(activeSheet || leavingSheets.size || activeGameId)" @click="refreshMissingSections">Ricarica i partner</button>
+      <section v-if="initialDataReady && sponsors.length" class="sponsors" aria-labelledby="home-partners-title" :inert="Boolean(activeSheet || leavingSheets.size || activeGameId)">
         <h2 id="home-partners-title" class="sponsors-head">PARTNER UFFICIALI</h2>
         <div class="sponsor-grid">
           <SponsorBanner
@@ -201,7 +217,7 @@
             type="button"
             @click="onSponsorClick(sponsor)"
           >
-            <img v-if="sponsor.imageUrl" :src="sponsor.imageUrl" :alt="sponsor.name || 'Sponsor'" />
+            <img v-if="sponsor.imageUrl" fetchpriority="high" decoding="async" :src="sponsor.imageUrl" :alt="sponsor.name || 'Sponsor'" />
             <span v-else>{{ sponsor.name }}</span>
           </SponsorBanner>
         </div>
@@ -216,7 +232,7 @@
           <div><span class="platform-info-kicker">COME FUNZIONA ARENABOOSTX</span><h2 id="fan-platform-info-title" class="sheet-title">La tua passione entra in gioco.</h2></div>
           <button class="close" type="button" aria-label="Chiudi informazioni e istruzioni" @click="closeSheets">✕</button>
         </div>
-        <div class="sheet-body platform-info-body">
+        <div v-if="sheetRendered('info')" class="sheet-body platform-info-body">
           <p id="fan-platform-info-intro" class="platform-info-intro">Vota, gioca e vivi la partita insieme al tuo club.</p>
           <ul class="platform-info-features">
             <li><span class="platform-info-icon" aria-hidden="true">🏆</span><div><h3>Scegli il tuo MVP</h3><p>Vota il protagonista della partita quando le votazioni sono aperte.</p></div></li>
@@ -239,13 +255,13 @@
           </div>
           <button class="close" type="button" aria-label="Chiudi scelta MVP" @click="closeSheets">✕</button>
         </div>
-        <div class="sheet-body">
+        <div v-if="sheetRendered('mvp')" class="sheet-body">
           <div v-if="canVote && !hasVoted && !doneKeys.includes('vote')" class="mvp-vote-invite" :class="{ 'is-active': activeSheet === 'mvp' }">
             <span class="mvp-invite-star" aria-hidden="true">★</span>
             <span><b>Il tuo primo voto vale</b><small>Scegli una card e porta il tuo tifo in classifica</small></span>
             <strong>+{{ VOTE_REWARD }} <span class="coin" aria-hidden="true"></span><small>monete</small></strong>
           </div>
-          <div v-if="isLoadingPlayers" class="sheet-empty">Caricamento giocatori…</div>
+          <FanSkeleton v-if="isLoadingPlayers && activeSheet === 'mvp'" kind="roster" />
           <div v-else-if="playersError" class="sheet-empty error">{{ playersError }}</div>
           <div v-else-if="!players.length" class="sheet-empty">Nessun giocatore disponibile.</div>
           <p v-if="voteError" class="sheet-empty error" role="alert">{{ voteError }}</p>
@@ -256,7 +272,7 @@
             :selected-player-id="votedPlayerId"
             :pending-player-id="pendingVotePlayerId"
             :busy="isVoting"
-            :can-vote="canVote && !shopBusy"
+            :can-vote="canVote && !shopBusy && !voteStatusError && !isLoadingVoteStatus"
             :club-logo-url="homeLogoUrl"
             @select="missionMvpCandidate = $event"
           />
@@ -336,11 +352,13 @@
               :style="{ '--mission-delay': `calc(${index} * var(--fan-stagger))` }"
               type="button"
               :title="mission.title"
-              :disabled="matchConcluded || (mission.opensMvp && !canVote) || (mission.key === 'quiz' && !quizAvailable)"
+              :disabled="matchConcluded || (mission.opensMvp && (!canVote || isLoadingPlayers || isLoadingVoteStatus || playersError || voteStatusError)) || (mission.key === 'quiz' && !quizAvailable)"
               @click="onMission(mission)"
             >
               <span class="mission-card-cover" aria-hidden="true">
-                <img class="mission-card-artwork" :src="FAN_GAME_ARTWORK[mission.key]" alt="" width="320" height="320" decoding="async" />
+                <img v-if="artworkReady || (sessionChecked && index < 3 && !constrainedNetwork())" class="mission-card-artwork"
+                  @error="hideMissingArtwork($event.currentTarget)" fetchpriority="low"
+                  :src="FAN_GAME_ARTWORK[mission.key]" alt="" width="320" height="320" decoding="async" />
               </span>
               <b v-sponsor-placement="mission.key === 'sponsor-rush' && {
                 sponsor: sponsors[0], placement: 'sponsor_rush_entry', game: 'sponsor-rush',
@@ -362,12 +380,15 @@
       <div class="sheet" :class="{ open: activeSheet === 'wallet' }" role="dialog" aria-label="Il tuo wallet" :aria-hidden="activeSheet !== 'wallet'" :inert="activeSheet !== 'wallet'">
         <div class="grabber"></div>
         <div class="sheet-head"><div><div class="sheet-title">Il tuo wallet</div><div class="sheet-sub">Le monete che guadagni votando e giocando</div></div><button class="close" type="button" aria-label="Chiudi wallet" @click="closeSheets">✕</button></div>
-        <div class="sheet-body">
-          <div class="wallet-total"><span class="coin" aria-hidden="true"></span><strong>{{ totalCoins }}</strong><span>monete disponibili</span></div>
+        <div v-if="sheetRendered('wallet')" class="sheet-body">
+          <div class="wallet-total"><span class="coin" aria-hidden="true"></span><strong>{{ isWalletReady ? totalCoins : '—' }}</strong><span>monete disponibili</span></div>
           <div class="wallet-actions"><button type="button" class="btn-vote" @click="openSheet('earn')">Guadagna</button><button type="button" class="btn-vote" @click="openSheet('spend')">Usa le monete</button></div>
           <p class="sheet-sub">{{ hasLoadedCollection ? participationPoints : '—' }} punti partecipazione. Ogni moneta guadagnata vale 1 punto: i punti restano anche quando spendi.</p>
           <h3 class="section-label">Ultimi movimenti</h3>
-          <p v-if="isLoadingWallet" class="sheet-empty" role="status">Caricamento wallet…</p>
+          <div v-if="isLoadingWallet && !walletMovements.length" role="status">
+            <span class="sr-only">Caricamento wallet…</span>
+            <FanSkeleton kind="rows" />
+          </div>
           <p v-else-if="walletError" class="sheet-empty error" role="alert">{{ walletError }} <button type="button" class="journey-next" @click="loadWallet">Riprova</button></p>
           <p v-else-if="!walletMovements.length" class="sheet-empty">I prossimi guadagni e acquisti compariranno qui.</p>
           <div v-for="movement in walletMovements" :key="movement.id" class="wallet-movement">
@@ -387,12 +408,15 @@
           </div>
           <button class="close" type="button" aria-label="Chiudi Shop Tifoso" @click="closeSheets">✕</button>
         </div>
-        <div class="sheet-body">
-          <div class="shop-balance"><span>Saldo disponibile</span><b>{{ totalCoins }} <span class="coin" aria-hidden="true"></span></b></div>
-          <p v-if="isLoadingWallet" class="sheet-empty" role="status">Caricamento catalogo…</p>
+        <div v-if="sheetRendered('spend')" class="sheet-body">
+          <div class="shop-balance"><span>Saldo disponibile</span><b>{{ isWalletReady ? totalCoins : '—' }} <span class="coin" aria-hidden="true"></span></b></div>
+          <div v-if="isLoadingWallet && !catalog.length && activeSheet === 'spend'" role="status">
+            <span class="sr-only">Caricamento catalogo…</span>
+            <FanSkeleton kind="rows" />
+          </div>
           <p v-if="walletError" class="sheet-empty error" role="alert">{{ walletError }} <button type="button" class="journey-next" @click="loadWallet">Riprova</button></p>
           <p v-if="shopMessage" class="shop-message" role="status">{{ shopMessage }}</p>
-          <div v-if="sheetRendered('spend')" class="shop-gallery">
+          <div class="shop-gallery">
             <article v-for="item in catalog" :key="item.key" class="shop-item">
               <button class="shop-artwork" :class="item.kind" type="button" :aria-label="`Guarda ${item.title}`" :disabled="shopBusy" @click="previewCollectible(item)">
                 <template v-if="item.kind === 'frame'"><FanAvatar :name="profileNickname" framed :size="146" /><span class="shop-wear-preview"><FanAvatar :name="profileNickname" framed :size="32" /><b>{{ profileNickname }}</b></span></template>
@@ -443,18 +467,23 @@
           </div>
           <button class="close" type="button" aria-label="Chiudi classifica tifosi" @click="closeSheets">✕</button>
         </div>
-        <div class="sheet-body">
+        <div v-if="sheetRendered('leaderboard')" class="sheet-body">
           <div class="leaderboard-periods" role="group" aria-label="Periodo classifica">
             <button type="button" :class="{ active: leaderboardPeriod === 'general' }" :aria-pressed="leaderboardPeriod === 'general'" @click="selectLeaderboardPeriod('general')">Generale</button>
             <button type="button" :class="{ active: leaderboardPeriod === 'event' }" :aria-pressed="leaderboardPeriod === 'event'" @click="selectLeaderboardPeriod('event')">Questa giornata</button>
           </div>
           <p class="sheet-sub leaderboard-period-description">{{ leaderboardPeriod === 'event' ? 'Punti guadagnati in questa partita' : 'Punti totali guadagnati nella società' }}</p>
-          <div v-if="isLoadingLeaderboard && !leaderboardRows.length" class="sheet-empty">Caricamento classifica…</div>
-          <div v-else-if="leaderboardError" class="sheet-empty error" role="status">{{ leaderboardError }}</div>
+          <div v-if="isLoadingLeaderboard && !leaderboardRows.length" role="status">
+            <span class="sr-only">Caricamento classifica…</span>
+            <FanSkeleton v-if="activeSheet === 'leaderboard'" kind="rows" />
+          </div>
+          <div v-else-if="leaderboardError" class="sheet-empty error" role="status">
+            {{ leaderboardError }} <button class="journey-next" type="button" @click="refreshLeaderboard">Riprova</button>
+          </div>
           <div v-else-if="!leaderboardRows.length" class="sheet-empty">
             {{ eventId ? 'Gioca e vota per popolare la classifica.' : 'La classifica sarà disponibile con un evento attivo.' }}
           </div>
-          <ol v-if="leaderboardRows.length && !leaderboardError" class="leaderboard-list" :aria-label="leaderboardPeriod === 'event' ? 'Classifica tifosi di questa giornata' : 'Classifica generale tifosi della società'" :aria-busy="isLoadingLeaderboard">
+          <ol v-if="leaderboardRows.length && !leaderboardError" class="leaderboard-list fan-reveal" :aria-label="leaderboardPeriod === 'event' ? 'Classifica tifosi di questa giornata' : 'Classifica generale tifosi della società'" :aria-busy="isLoadingLeaderboard">
             <li v-for="row in leaderboardRows" :key="row.rank" class="row-item leaderboard-row" :class="{ 'leaderboard-self': row.is_me }" :aria-current="row.is_me ? 'true' : undefined">
               <span class="rank leaderboard-rank" :class="row.rank <= 3 ? `r${row.rank}` : ''">{{ row.rank }}</span>
               <FanAvatar :name="row.name" :framed="row.equipped_frame === 'club_frame'" :size="36" />
@@ -469,7 +498,7 @@
       <div class="sheet" :class="{ open: activeSheet === 'match-summary' }" role="dialog" aria-label="La tua partita" :aria-hidden="activeSheet !== 'match-summary'" :inert="activeSheet !== 'match-summary'">
         <div class="grabber"></div>
         <div class="sheet-head"><div><div class="sheet-title">La tua partita</div><div class="sheet-sub">{{ homeName }} · {{ opponentLabel || 'Esperienza ufficiale' }}</div></div><button class="close" type="button" aria-label="Chiudi riepilogo" @click="closeSheets">✕</button></div>
-        <div class="sheet-body">
+        <div v-if="sheetRendered('match-summary')" class="sheet-body">
           <div class="match-stats"><div><b>{{ hasVoted ? '✓' : '—' }}</b><span>Voto MVP</span></div><div><b>{{ completedGames }}</b><span>Sfide completate</span></div><div><b>{{ progress.earned }}</b><span>Monete guadagnate</span></div></div>
           <div class="row-item leaderboard-row"><span class="avatar" aria-hidden="true">🏆</span><span class="row-copy"><b>{{ finalMvpLabel }}</b><span>{{ matchConcluded ? finalMvpSubtitle : 'Il risultato finale sarà disponibile quando la partita sarà conclusa.' }}</span></span></div>
           <div v-if="finalMvpPlayers.length" class="final-mvp-cards">
@@ -492,7 +521,7 @@
           </div>
           <button class="close" type="button" aria-label="Chiudi profilo" @click="closeSheets">✕</button>
         </div>
-        <div class="profile-economy">
+        <div v-if="sheetRendered('profile')" class="profile-economy">
           <div class="profile-balances" aria-label="Monete e punti partecipazione">
             <button type="button" class="profile-balance profile-balance-coins" :aria-label="`${totalCoins} monete disponibili: apri saldo e movimenti`" @click="openSheet('wallet')">
               <span class="profile-balance-label"><span class="coin" aria-hidden="true"></span>Monete<span class="balance-arrow" aria-hidden="true">↗</span></span>
@@ -549,7 +578,7 @@
           <section v-if="showLotteryTicket" :ref="bindLotteryTicket" class="lottery-box" aria-label="Biglietto lotteria MVP" tabindex="-1">
             <h3 class="lottery-title">QR Lotteria MVP</h3>
             <div class="lottery-code">{{ lotteryCode }}</div>
-            <img v-if="lotteryQrUrl" :src="lotteryQrUrl" alt="QR lotteria" class="lottery-qr" />
+            <img v-if="lotteryQrUrl && sheetRendered('profile')" decoding="async" :src="lotteryQrUrl" alt="QR lotteria" class="lottery-qr" />
             <p class="lottery-hint">Conserva questo biglietto per il ritiro di un eventuale premio.</p>
           </section>
         </div>
@@ -713,6 +742,8 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { normalizeOrganizationColors, organizationThemeStyle } from '../organizationTheme';
+import FanSkeleton from '../components/FanSkeleton.vue';
+import { fanRead, afterHomePaint, createFanRevealGuard } from '../fanHomeLoading';
 import { preloadFanHomeImages } from '../fanHomeAssets';
 import { FAN_GAME_ARTWORK } from '../fanGameArtwork';
 import { resolveGameWallSponsors } from '../games/gameWallSponsors';
@@ -741,17 +772,22 @@ const FanRegistrationPromptModal = defineAsyncComponent(() => import('../compone
 import { fanRegistrationAcceptance } from '../fanRegistration';
 import { FIRST_FAN_GOAL, VOTE_REWARD, QUIZ_REWARD, FAN_BADGE_NAME, journeyStorageKey, normalizeJourney, journeyProgress, recordJourneyReward, newMinigameRoundId } from '../fanJourney';
 
-// Giochi reali riusati da EarnCoinsModal (lazy-load: pesano).
-const ReactionTestGame = defineAsyncComponent(() => import('../components/ReactionTestGame.vue'));
-const QuickQuizGame = defineAsyncComponent(() => import('../components/QuickQuizGame.vue'));
-const BasketballShootout = defineAsyncComponent(() => import('../components/minigames/BasketballShootout.vue'));
-const PlaymakerGame = defineAsyncComponent(() => import('../components/minigames/PlaymakerGame.vue'));
-const CrossoverRushGame = defineAsyncComponent(() => import('../components/minigames/CrossoverRushGame.vue'));
-const VolleyballArena = defineAsyncComponent(() => import('../components/minigames/VolleyballArena.vue'));
-const TapChallenge = defineAsyncComponent(() => import('../components/minigames/TapChallenge.vue'));
-const TapVolleyChallenge = defineAsyncComponent(() => import('../components/minigames/TapVolleyChallenge.vue'));
-const SponsorRushGame = defineAsyncComponent(() => import('../components/minigames/SponsorRushGame.vue'));
-const MemoryFlashGame = defineAsyncComponent(() => import('../components/minigames/MemoryFlashGame.vue'));
+// Share the same module request between catalog intent and actual gameplay.
+const gameLoaders = new Map();
+function lazyGame(id, load) {
+  gameLoaders.set(id, load);
+  return defineAsyncComponent(load);
+}
+const ReactionTestGame = lazyGame('reaction', () => import('../components/ReactionTestGame.vue'));
+const QuickQuizGame = lazyGame('quiz', () => import('../components/QuickQuizGame.vue'));
+const BasketballShootout = lazyGame('basketball', () => import('../components/minigames/BasketballShootout.vue'));
+const PlaymakerGame = lazyGame('playmaker', () => import('../components/minigames/PlaymakerGame.vue'));
+const CrossoverRushGame = lazyGame('crossover', () => import('../components/minigames/CrossoverRushGame.vue'));
+const VolleyballArena = lazyGame('volleyball', () => import('../components/minigames/VolleyballArena.vue'));
+const TapChallenge = lazyGame('tap', () => import('../components/minigames/TapChallenge.vue'));
+const TapVolleyChallenge = lazyGame('tap-volley', () => import('../components/minigames/TapVolleyChallenge.vue'));
+const SponsorRushGame = lazyGame('sponsor-rush', () => import('../components/minigames/SponsorRushGame.vue'));
+const MemoryFlashGame = lazyGame('memory-flash', () => import('../components/minigames/MemoryFlashGame.vue'));
 import {
   apiClient,
   fetchFanProfile,
@@ -803,8 +839,17 @@ const sponsorMeasurement = provideSponsorTracking({
 const vSponsorPlacement = useSponsorPlacement(sponsorMeasurement);
 
 const WALLET_STORAGE_KEY = 'wallet:coins';
-const emit = defineEmits(['loading-change', 'brand-change', 'retry-active-event']);
+const emit = defineEmits(['loading-change', 'brand-change', 'retry-active-event', 'vote-restored']);
 const isHomeLoading = ref(true);
+const checkingSession = ref(!props.initialDataReady);
+const sessionError = ref(false);
+const sessionChecked = ref(false);
+const artworkReady = ref(false);
+const failedArtwork = new Set();
+function hideMissingArtwork(image) {
+  image.hidden = true;
+  failedArtwork.add(image.src);
+}
 let bootstrapRevision = 0;
 let assetController;
 let organizationThemeRequest = Promise.resolve();
@@ -836,7 +881,7 @@ watch(() => props.organizationSlug, (slug, previous, onCleanup) => {
 async function loadOrganizationBrand(slug, signal) {
   try {
     const { data } = await apiClient.get('/organization-theme', {
-      params: { organization_slug: slug },
+      params: { organization_slug: slug }, timeout: 5000,
       signal,
     });
     if (!signal.aborted && slug === props.organizationSlug) {
@@ -883,6 +928,7 @@ const isLoadingLeaderboard = ref(false);
 const leaderboardError = ref('');
 const sponsorCatalog = ref([]);
 const sponsorCatalogSlug = ref(null);
+const sponsorError = ref(false);
 const currentSponsorCatalog = computed(() => sponsorCatalogSlug.value === props.organizationSlug ? sponsorCatalog.value : []);
 const sponsors = computed(() => currentSponsorCatalog.value.filter((sponsor) => sponsor.isActive));
 
@@ -1094,7 +1140,7 @@ function isGameAvailable(id) {
 }
 const matchConcluded = computed(() => eventState.value?.is_concluded === true);
 const showMatchSummary = computed(() => Boolean(props.eventId) && (matchConcluded.value || eventState.value?.votes_closed === true));
-const canVote = computed(() => Boolean(props.eventId) && Boolean(eventState.value) && eventState.value?.is_active !== false && !eventState.value?.votes_closed && !matchConcluded.value);
+const canVote = computed(() => !sessionError.value && !checkingSession.value && Boolean(props.eventId) && Boolean(eventState.value) && eventState.value?.is_active !== false && !eventState.value?.votes_closed && !matchConcluded.value);
 const showHomeVoteReceipt = computed(() => hasVoted.value && (!mvpEditing.value || !canVote.value));
 const isScheduledMatch = computed(() => {
   const startsAt = eventState.value?.start_datetime
@@ -1153,25 +1199,29 @@ async function loadQuizAvailability() {
   const eventId = props.eventId;
   quizAvailable.value = false;
   if (!eventId) return;
-  const { ok, data } = await fetchQuickQuiz(eventId);
-  if (eventId === props.eventId) quizAvailable.value = ok && Array.isArray(data?.questions) && data.questions.length > 0;
+  const signal = assetController?.signal;
+  const { ok, data } = await fanRead(fetchQuickQuiz(eventId), { signal, timeout: 6000 });
+  if (!isDisposed && !signal?.aborted && eventId === props.eventId) quizAvailable.value = ok && Array.isArray(data?.questions) && data.questions.length > 0;
 }
 
 async function refreshLiveStatus() {
   const eventId = props.eventId;
   if (!eventId || liveRequestEventId === eventId || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
   const scope = walletScope();
+  const signal = assetController?.signal;
   liveRequestEventId = eventId;
   try {
-    const { data } = await apiClient.get(`/events/${eventId}/fan-live`);
-    if (isDisposed || scope !== walletScope() || eventId !== props.eventId || Number(data?.event_id) !== eventId) return;
+    const { data } = await apiClient.get(`/events/${eventId}/fan-live`, { timeout: 8000, signal });
+    if (signal?.aborted) return;
+    if (Number(data?.event_id) !== eventId) throw new Error('Invalid live event');
+    if (isDisposed || scope !== walletScope() || eventId !== props.eventId) return;
     liveEvent.value = data;
     liveStatusError.value = false;
     quizAvailable.value = data.quiz?.available === true;
   } catch (error) {
-    if (!isDisposed && scope === walletScope() && !eventState.value) liveStatusError.value = true;
+    if (!isDisposed && !signal?.aborted && scope === walletScope() && !eventState.value) liveStatusError.value = true;
   }
-  finally { if (liveRequestEventId === eventId) liveRequestEventId = null; }
+  finally { if (!signal?.aborted && liveRequestEventId === eventId) liveRequestEventId = null; }
 }
 
 function openRegistration(trigger = 'profile_overlay', rewardLabel = '') {
@@ -1303,6 +1353,8 @@ const homeName = computed(() =>
 );
 const merchRequest = ref(null);
 const featuredMerch = ref(null);
+const merchReveal = createFanRevealGuard();
+watch([() => props.initialDataReady, () => props.organizationSlug, () => props.eventId], merchReveal.reset);
 function openMerchShop(trigger, productId) {
   sheetRevision += 1;
   merchRequest.value = { trigger, productId };
@@ -1621,6 +1673,25 @@ const rushSponsor = computed(() => {
   return { name: first.name, badge: initials(first.name).slice(0, 1) };
 });
 
+// Use the panel's entrance to fetch one module, without mounting it or
+// opening a round. A failed speculative import leaves the normal loader intact.
+function constrainedNetwork() {
+  const connection = window.navigator?.connection;
+  return connection?.saveData || ['slow-2g', '2g'].includes(connection?.effectiveType);
+}
+function prepareCatalog() {
+  if (artworkReady.value || constrainedNetwork()) return;
+  artworkReady.value = true;
+  warmFirstGame();
+}
+function warmFirstGame() {
+  if (!props.eventId || matchConcluded.value || eventState.value?.is_active === false || constrainedNetwork()) return;
+  const first = earnMissions.value.find(({ game }) => game && (game !== 'quiz' || quizAvailable.value));
+  if (!first) return;
+  const loader = gameLoaders.get(volleyballGameIds.includes(first.game) ? 'volleyball' : first.game);
+  if (loader) void loader().catch(() => {});
+}
+
 /* ---------- Sheets ---------- */
 function openSheet(id) {
   if (!isRegistered.value && ['wallet', 'profile'].includes(id)) {
@@ -1631,6 +1702,11 @@ function openSheet(id) {
   if (id !== 'vote-result') cancelVotePresentation();
   recordSectionChange(id);
   activeSheet.value = id;
+  if (id === 'earn' && !artworkReady.value) {
+    // Programmatic/assistive clicks have no preceding pointerdown.
+    artworkReady.value = true;
+    warmFirstGame();
+  }
   if (id === 'mvp') {
     missionMvpCandidate.value = null;
     voteError.value = '';
@@ -1733,7 +1809,7 @@ async function loadWallet({ collectionOnly = false } = {}) {
   isLoadingWallet.value = true;
   walletError.value = '';
   try {
-    const response = await fetchFanWallet(props.eventId);
+    const response = await fanRead(fetchFanWallet(props.eventId), { signal: assetController?.signal });
     if (isDisposed || request !== walletRequestRevision || scope !== walletScope()) return;
     if (revision !== walletRevision) { loadWallet({ collectionOnly }); return; }
     if (!response.ok || !applyWallet(response.data, !collectionOnly)) {
@@ -1754,21 +1830,27 @@ function formatWalletDate(value) {
   return Number.isNaN(parsed.getTime()) ? '' : parsed.toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
-async function loadFanProfile() {
+async function loadFanProfile(signal = assetController?.signal) {
   const eventId = props.eventId;
   const scope = walletScope();
   const revision = walletRevision;
   const startedAt = Date.now();
   let response;
-  try { response = await fetchFanProfile(eventId); }
+  try { response = await fanRead(fetchFanProfile(eventId), { signal }); }
   catch (error) {
+    if (signal?.aborted) return;
     if (!isDisposed && scope === walletScope()) recordFanEvent('profile_failed', { reason: 'network' });
     throw error;
   }
   const { ok, data } = response;
-  if (isDisposed || scope !== walletScope()) return;
-  if (!ok || !data) { recordFanEvent('profile_failed', { reason: analyticsFailureReason(response) }); return; }
-  isWalletReady.value = true;
+  if (isDisposed || signal?.aborted || scope !== walletScope()) return;
+  const balance = data?.registered ? data.wallet : data?.guest_coins;
+  const validBalance = Number.isInteger(balance) && balance >= 0;
+  if (!ok || typeof data?.registered !== 'boolean' || (eventId && !validBalance)) {
+    recordFanEvent('profile_failed', { reason: analyticsFailureReason(response) });
+    return;
+  }
+  if (validBalance) isWalletReady.value = true;
   if (data.journey_rewards && typeof data.journey_rewards === 'object') {
     const rewards = revision === walletRevision ? {} : { ...journey.value.rewards };
     const restored = normalizeJourney({ rewards: data.journey_rewards });
@@ -1784,11 +1866,7 @@ async function loadFanProfile() {
     saveJourney();
   }
   isRegistered.value = Boolean(data.registered);
-  if (revision === walletRevision && data.registered) {
-    setCoins(Number(data.wallet) || 0);
-  } else if (revision === walletRevision) {
-    setCoins(Number(data.guest_coins) || 0);
-  }
+  if (revision === walletRevision && validBalance) setCoins(balance);
   fanNickname.value = String(data.user?.nickname || '').trim();
   if (!isNicknameEditorOpen.value) {
     nicknameDraft.value = fanNickname.value;
@@ -1993,36 +2071,48 @@ async function loadPlayers() {
   isLoadingPlayers.value = true;
   playersError.value = '';
   try {
-    const { data } = await apiClient.get('/public/players');
+    const { data } = await apiClient.get('/public/players', { timeout: 9000, signal: assetController?.signal });
     if (isDisposed || request !== playersRequestRevision || scope !== walletScope()) return;
     const payload = Array.isArray(data?.players) ? data.players : Array.isArray(data) ? data : [];
-    rawPlayers.value = Array.isArray(payload) ? payload : [];
+    rawPlayers.value = payload;
   } catch (error) {
     if (isDisposed || request !== playersRequestRevision || scope !== walletScope()) return;
     playersError.value = 'Impossibile caricare i giocatori. Riprova.';
     recordFanEvent('home_load_failed', { section: 'mvp', reason: 'load_failed' });
-    rawPlayers.value = [];
   } finally {
-    if (!isDisposed && request === playersRequestRevision && scope === walletScope()) isLoadingPlayers.value = false;
+    if (!isDisposed && request === playersRequestRevision && scope === walletScope()) {
+      isLoadingPlayers.value = false;
+      if (hasVoted.value && !isLoadingVoteStatus.value) emitRestoredVote();
+    }
   }
 }
-async function loadVoteStatus() {
+function emitRestoredVote() {
+  if (localVoted.value || voteStatusError.value || (hasVoted.value && isLoadingPlayers.value)) return;
+  emit('vote-restored', { eventId: props.eventId, hasVoted: hasVoted.value,
+    playerId: votedPlayerId.value, players: rawPlayers.value });
+}
+
+async function loadVoteStatus(profileReady = null) {
   if (!props.eventId) return;
   const eventId = props.eventId;
   const scope = walletScope();
   const request = ++voteStatusRequestRevision;
   isLoadingVoteStatus.value = true;
   voteStatusError.value = '';
-  const status = await fetchVoteStatus(eventId).catch(() => ({ ok: false }));
+  // Fetch concurrently, but reconcile a pending bonus only after the profile's
+  // confirmed rewards have been restored.
+  const status = await fanRead(fetchVoteStatus(eventId), { signal: assetController?.signal }).catch(() => ({ ok: false }));
+  const profile = profileReady ? await profileReady : true;
   if (isDisposed || request !== voteStatusRequestRevision || scope !== walletScope()) return;
   isLoadingVoteStatus.value = false;
-  if (isVoting.value || localVoted.value) return;
-  if (!status.ok) {
+  if (!profile || isVoting.value || localVoted.value) return;
+  if (!status?.ok || typeof status.hasVoted !== 'boolean') {
     voteStatusError.value = 'Impossibile verificare il tuo voto. Riprova.';
     return;
   }
   hasVoted.value = Boolean(status?.hasVoted);
   votedPlayerId.value = status?.playerId ?? null;
+  emitRestoredVote();
   if (hasVoted.value && !journey.value.rewards.vote) {
     journey.value.pendingVoteBonus = true;
     saveJourney();
@@ -2030,7 +2120,7 @@ async function loadVoteStatus() {
   }
 }
 async function castVote(player, { inline = false } = {}) {
-  if (isDisposed || isVoting.value || shopBusy.value || !player?.id || !props.eventId) return;
+  if (isDisposed || isVoting.value || shopBusy.value || isLoadingVoteStatus.value || voteStatusError.value || isLoadingPlayers.value || playersError.value || !player?.id || !props.eventId) return;
   voteError.value = '';
   if (!canVote.value) { voteError.value = 'Le votazioni per questa partita sono chiuse.'; return; }
   isVoting.value = true;
@@ -2124,6 +2214,7 @@ async function refreshLeaderboard() {
   try {
     const { data } = await apiClient.get(`/events/${props.eventId}/coins-leaderboard`, {
       headers: { ...getDeviceHeaders(), ...getFanSessionHeaders() },
+      timeout: 6000, signal: assetController?.signal,
       // Fetch all rows only while the list is open, including live updates.
       params: activeSheet.value === 'leaderboard' ? { view: 'list', period } : {},
     });
@@ -2153,7 +2244,7 @@ async function refreshLeaderboard() {
     if (activeSheet.value === 'leaderboard') recordFanEvent('leaderboard_loaded', { count: leaderboardRows.value.length });
   } catch (error) {
     if (!isDisposed && request === leaderboardRequestRevision && scope === walletScope()) {
-      leaderboardError.value = 'Impossibile caricare la classifica. Riapri il pannello per riprovare.';
+      leaderboardError.value = 'Impossibile caricare la classifica.';
       recordFanEvent('leaderboard_failed', { reason: 'network' });
     }
   } finally {
@@ -2283,10 +2374,11 @@ function normalizeSponsor(item, index, matchId) {
 }
 async function loadSponsors(signal) {
   const slug = props.organizationSlug;
+  sponsorError.value = false;
   const matchId = props.eventId || 0;
   try {
     const { data } = await apiClient.get('/sponsors', {
-      params: { include_placements: 1, analytics_match_id: matchId },
+      params: { include_placements: 1, analytics_match_id: matchId }, timeout: 6000,
       signal,
       headers: slug ? { 'X-Organization-Slug': slug } : undefined,
     });
@@ -2297,8 +2389,9 @@ async function loadSponsors(signal) {
       .filter(Boolean)
       .sort((a, b) => (a.priority !== b.priority ? a.priority - b.priority : a.insertedIndex - b.insertedIndex));
     sponsorCatalogSlug.value = slug;
+    sponsorError.value = false;
   } catch (error) {
-    if (!signal.aborted && slug === props.organizationSlug) sponsorCatalog.value = [];
+    if (!signal.aborted && slug === props.organizationSlug && matchId === (props.eventId || 0)) sponsorError.value = true;
   }
 }
 function onSponsorClick(sponsor) {
@@ -2522,18 +2615,53 @@ watch([canVote, matchConcluded, hasFeedbackSurvey], () => {
   if (!isHomeLoading.value) reportTelemetry?.record('page_view', reportPageAvailability());
 });
 
-async function bootstrap() {
-  resetReportTelemetry();
+// Vue can schedule the scope watcher in the same tick as an explicit refresh.
+let pendingBootstrap;
+function bootstrap() {
+  const key = walletScope();
+  if (props.initialDataReady && pendingBootstrap?.key === key && !sessionError.value) {
+    return pendingBootstrap.promise;
+  }
+  const promise = startBootstrap().finally(() => {
+    if (pendingBootstrap?.promise === promise) pendingBootstrap = null;
+  });
+  pendingBootstrap = props.initialDataReady ? { key, promise } : null;
+  return promise;
+}
+
+async function startBootstrap() {
   const revision = ++bootstrapRevision;
+  assetController?.abort();
+  liveRequestEventId = null;
+  checkingSession.value = true;
+  sessionError.value = false;
+  isHomeLoading.value = true;
+  if (!props.initialDataReady) {
+    playersRequestRevision += 1;
+    voteStatusRequestRevision += 1;
+    walletRequestRevision += 1;
+    leaderboardRequestRevision += 1;
+    stopCoinsStream();
+    return;
+  }
+  resetReportTelemetry();
   const loadingStartedAt = Date.now();
   recordFanEvent('home_loading_started', { phase: 'loading' });
-  assetController?.abort();
-  isHomeLoading.value = true;
-  if (!props.initialDataReady) return;
+
   assetController = new AbortController();
   const { signal } = assetController;
   if (loadedEventId !== walletScope()) {
     loadedEventId = walletScope();
+    sponsorCatalog.value = [];
+    sponsorError.value = false;
+    sessionChecked.value = false;
+    artworkReady.value = false;
+    failedArtwork.clear();
+    featuredMerch.value = null;
+    playersRequestRevision += 1;
+    voteStatusRequestRevision += 1;
+    isLoadingPlayers.value = false;
+    playersError.value = '';
     voteRequestRevision += 1;
     journeyRewardRevision += 1;
     homeVoteBonusRequest = null;
@@ -2591,37 +2719,98 @@ async function bootstrap() {
     coinError.value = '';
     voteError.value = '';
   }
-  totalCoins.value = props.eventId ? readStoredCoins() : 0;
+  if (!isWalletReady.value) totalCoins.value = props.eventId ? readStoredCoins() : 0;
   loadDoneKeys();
   loadJourney();
   stopCoinsStream();
-  await Promise.allSettled([
-    organizationThemeRequest,
-    loadQuizAvailability(),
-    refreshLiveStatus(),
-    // Restore saved rewards before recovering a pending vote bonus.
-    loadFanProfile().catch(() => {}).then(() => loadVoteStatus()),
-    loadPlayers(),
-    refreshLeaderboard(),
-    loadSponsors(signal),
-    ensureCentoFonts(),
+
+  const stale = () => revision !== bootstrapRevision || signal.aborted;
+  const live = refreshLiveStatus();
+  const profile = loadFanProfile(signal).catch(() => null);
+  const vote = loadVoteStatus(profile);
+  const commercial = preparePostVoteLogos(signal);
+  const roster = props.eventId ? loadPlayers() : Promise.resolve();
+  const dashboard = Promise.allSettled([
+    loadQuizAvailability(), refreshLeaderboard(),
+    fanRead(Promise.resolve(ensureCentoFonts()), { signal, timeout: 6000 }),
   ]);
-  if (revision !== bootstrapRevision || signal.aborted) return;
+
+  const [identity] = await Promise.all([profile, live, organizationThemeRequest]);
+  if (stale()) return;
+  sessionError.value = !identity && Boolean(props.eventId);
+  sessionChecked.value = Boolean(identity);
+  checkingSession.value = false;
+  if (props.presentationReady === false) await waitForPresentation(signal);
   await nextTick();
-  await preloadFanHomeImages([
-    homeLogoUrl.value,
-    ...players.value.map((player) => player.image),
-    ...currentSponsorCatalog.value.map((sponsor) => sponsor.imageUrl),
-    displayVotedImage.value,
-    lotteryQrUrl.value,
-    ...Object.values(FAN_GAME_ARTWORK),
-  ], { signal });
-  if (revision !== bootstrapRevision || signal.aborted) return;
+  if (stale()) return;
   isHomeLoading.value = false;
-  recordFanEvent('home_ready', { phase: 'ready', duration_ms: Math.max(0, Date.now() - loadingStartedAt) });
+  if (sessionError.value) {
+    recordFanEvent('home_load_failed', { section: 'profile', reason: 'load_failed' });
+    return;
+  }
   reportTelemetry?.start(reportPageAvailability());
-  startCoinsStream();
-  loadWallet({ collectionOnly: true });
+  if (sessionChecked.value && props.eventId) {
+    startCoinsStream();
+    void loadWallet({ collectionOnly: true });
+  }
+
+  // This is a separate completion barrier for the historical home_ready KPI.
+  // Neither background artwork nor the leaderboard gates the carousel or the game list.
+  await Promise.allSettled([vote, roster, commercial]);
+  if (stale()) return;
+  await afterHomePaint(signal);
+  if (stale()) return;
+  // Keep the original completion barrier. On metered connections omit
+  // speculative game covers, which load on catalog intent instead.
+  const images = preloadFanHomeImages([
+    homeLogoUrl.value, displayVotedImage.value,
+    ...players.value.map(player => player.image),
+    lotteryQrUrl.value,
+    ...(constrainedNetwork() ? [] : [
+      ...earnMissions.value.map(mission => FAN_GAME_ARTWORK[mission.key]),
+      ...Object.values(FAN_GAME_ARTWORK),
+    ]),
+  ].filter(url => !failedArtwork.has(url)), { signal, concurrency: 2, yieldBatch: afterHomePaint });
+  await dashboard;
+  if (stale()) return;
+  const prepared = new Set(postVoteSponsors.value.map(({ sponsor }) => sponsor.imageUrl));
+  const otherLogos = currentSponsorCatalog.value.map(sponsor => sponsor.imageUrl).filter(url => !prepared.has(url));
+  const sponsorsReady = preloadFanHomeImages(otherLogos, { signal });
+  await Promise.allSettled([images, sponsorsReady]);
+  if (stale()) return;
+  recordFanEvent('home_ready', { phase: 'ready', duration_ms: Math.max(0, Date.now() - loadingStartedAt) });
+}
+
+function waitForPresentation(signal) {
+  return new Promise(resolve => {
+    const stop = watch(() => props.presentationReady, ready => { if (ready) finish(); });
+    function finish() {
+      signal.removeEventListener('abort', finish);
+      stop();
+      resolve();
+    }
+    signal.addEventListener('abort', finish, { once: true });
+  });
+}
+
+async function preparePostVoteLogos(signal) {
+  await Promise.all([loadSponsors(signal), organizationThemeRequest]);
+  if (signal.aborted || !postVoteSponsors.value.length) return;
+  // Prepare assigned creatives immediately. Only actually visible time in the
+  // existing flight can count, even if a logo arrives after confirmation.
+  await preloadFanHomeImages(postVoteSponsors.value.map(({ sponsor }) => sponsor.imageUrl),
+    { signal, priority: 'high', timeout: 2500 });
+}
+
+// Reconnect only read-only sections. A vote, purchase or reward always follows
+// its original confirmation path.
+function refreshMissingSections() {
+  const signal = assetController?.signal;
+  if (isDisposed || !signal || signal.aborted || !props.initialDataReady) return;
+  if (sponsorError.value) void preparePostVoteLogos(signal);
+  if (playersError.value) void loadPlayers();
+  if (liveStatusError.value) void refreshLiveStatus();
+  if (leaderboardError.value && activeSheet.value === 'leaderboard') void refreshLeaderboard();
 }
 
 function ensureCentoFonts() {
@@ -2632,11 +2821,14 @@ function ensureCentoFonts() {
     link = document.createElement('link');
     link.id = id;
     link.rel = 'stylesheet';
+    link.fetchPriority = 'low';
     link.href =
       'https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Fraunces:opsz,wght@9..144,600;9..144,750;9..144,900&family=Inter:wght@400;500;600;700;800&display=swap';
     const loaded = new Promise((resolve) => {
-      link.onload = resolve;
-      link.onerror = resolve;
+      link.onload = link.onerror = () => {
+        link.onload = link.onerror = null;
+        resolve();
+      };
     });
     document.head.appendChild(link);
     link.centoFontsReady = loaded;
@@ -2651,11 +2843,13 @@ function recordGamePageExit(event) {
 onMounted(() => {
   window.addEventListener('keydown', onKeydown);
   window.addEventListener('pagehide', recordGamePageExit);
+  window.addEventListener('online', refreshMissingSections);
   bootstrap();
   liveStatusTimer = window.setInterval(refreshLiveStatus, 30000);
 });
 
 onBeforeUnmount(() => {
+  merchReveal.reset();
   if (activeGameId.value) recordGameExit('navigation');
   reportTelemetry?.stop();
   isDisposed = true;
@@ -2668,6 +2862,7 @@ onBeforeUnmount(() => {
   assetController?.abort();
   window.removeEventListener('keydown', onKeydown);
   window.removeEventListener('pagehide', recordGamePageExit);
+  window.removeEventListener('online', refreshMissingSections);
   stopCoinsStream();
   window.clearTimeout(feedbackThanksTimer);
   window.clearTimeout(coinAnimationTimer);
@@ -2690,6 +2885,10 @@ watch(
 
 <style src="../assets/fan-motion.css"></style>
 <style scoped>
+.cento-root.is-preparing { visibility: hidden; }
+.partners-retry { font: inherit; font-size: .75rem; min-height: 44px; color: var(--muted); background: var(--card); border: 0; }
+.fan-recovery { margin: auto; padding: 24px; text-align: center; }
+.fan-recovery p { margin-bottom: 12px; }
 .cento-root {
   position: fixed;
   inset: 0;

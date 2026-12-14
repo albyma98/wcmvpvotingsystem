@@ -32,7 +32,7 @@ test('the new experience never initializes PostHog or creates an analytics devic
   let initialized = 0;
   let identified = 0;
   const window = { location: { pathname: '/club/new' } };
-  const api = new Function('posthog', 'getOrCreateDeviceId', 'window', `${source}\nreturn { initPostHog, getPostHog, isPostHogReady };`)(
+  const api = new Function('sdk', 'getOrCreateDeviceId', 'window', `${source}\nreturn { initPostHog: () => initPostHog(sdk), getPostHog, isPostHogReady };`)(
     { init: () => { initialized++; } }, () => { identified++; return 'device'; }, window,
   );
   assert.equal(api.initPostHog(), null);

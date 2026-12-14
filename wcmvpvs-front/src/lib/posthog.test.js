@@ -30,7 +30,7 @@ function fixture({ pathname = '/club/new', stored = new Map(), apiKey = 'test-pr
   const source = readFileSync(new URL('./posthog.js', import.meta.url), 'utf8')
     .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '')
     .replaceAll('import.meta.env', JSON.stringify({ VITE_POSTHOG_KEY: apiKey, MODE: 'test' }));
-  const api = new Function('posthog', 'getOrCreateDeviceId', 'window', `${source}\nreturn { initPostHog, getPostHog, isPostHogReady, stopPostHogForNewExperience, stopPostHogOnUntrackedPage };`)(
+  const api = new Function('sdk', 'getOrCreateDeviceId', 'window', `${source}\nreturn { initPostHog: () => initPostHog(sdk), getPostHog, isPostHogReady, stopPostHogForNewExperience, stopPostHogOnUntrackedPage };`)(
     posthog, () => { applicationDeviceReads++; return 'application-device'; }, window,
   );
   return { api, window, stored, requests, initializations, posthog, applicationDeviceReads: () => applicationDeviceReads, storageAccesses: () => storageAccesses, recordingStops: () => recordingStops };

@@ -1,16 +1,17 @@
 <template>
-  <div class="fan-home-splash" :style="themeStyle" role="status" aria-live="polite" aria-busy="true">
+  <div class="fan-home-splash" :style="themeStyle" role="status" aria-live="polite" :aria-busy="!stalled">
     <div class="splash-content">
-      <img v-if="logoUrl" class="splash-logo" :src="logoUrl" :alt="name || 'Logo della società'" />
+      <img v-if="logoUrl" class="splash-logo" fetchpriority="high" decoding="async" :src="logoUrl" :alt="name || 'Logo della società'" />
       <span v-else class="splash-initials" aria-hidden="true">{{ initials }}</span>
-      <p>Caricando i giocatori...</p>
-      <span class="splash-spinner" aria-hidden="true"></span>
+      <p>{{ stalled ? 'La home non risponde.' : 'Caricamento della partita…' }}</p>
+      <button v-if="stalled" type="button" @click="reload">Riprova</button>
+      <span v-else class="splash-spinner" aria-hidden="true"></span>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted } from 'vue';
+import { ref, computed, onBeforeUnmount, onMounted } from 'vue';
 import { organizationThemeStyle } from '../organizationTheme';
 
 const props = defineProps({
@@ -19,11 +20,18 @@ const props = defineProps({
   name: { type: String, default: '' },
 });
 const emit = defineEmits(['minimum-duration-elapsed']);
+const stalled = ref(false);
+function reload() { window.location.reload(); }
+let stallTimer;
 let minimumDurationTimer;
 onMounted(() => {
-  minimumDurationTimer = window.setTimeout(() => emit('minimum-duration-elapsed'), 2500);
+  stallTimer = window.setTimeout(() => { stalled.value = true; }, 12000);
+  minimumDurationTimer = window.setTimeout(() => emit('minimum-duration-elapsed'), 500);
 });
-onBeforeUnmount(() => window.clearTimeout(minimumDurationTimer));
+onBeforeUnmount(() => {
+  window.clearTimeout(minimumDurationTimer);
+  window.clearTimeout(stallTimer);
+});
 const themeStyle = computed(() => organizationThemeStyle(props.colors));
 const initials = computed(() => props.name.trim().split(/\s+/).filter(Boolean).slice(0, 3).map((part) => part[0]).join(''));
 </script>

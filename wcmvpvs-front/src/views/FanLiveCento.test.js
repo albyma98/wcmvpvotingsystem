@@ -7,6 +7,7 @@ import * as Vue from 'vue';
 import * as VueSSR from 'vue/server-renderer';
 import * as journey from '../fanJourney.js';
 import * as brand from '../organizationTheme.js';
+import * as loading from '../fanHomeLoading.js';
 import * as assets from '../fanHomeAssets.js';
 import * as gameArtwork from '../fanGameArtwork.js';
 import * as gameWallSponsors from '../games/gameWallSponsors.js';
@@ -43,8 +44,9 @@ const homeRenderCode = compiledHome.code.replace(/^import \{([^}]+)\} from "([^"
 }).replace('export function ssrRender', 'return function ssrRender');
 const homeRender = new Function(...Object.keys(homeHelpers), homeRenderCode)(...Object.values(homeHelpers));
 function renderHome({ state, props }) {
-  const app = Vue.createSSRApp({ setup: () => ({ ...Vue.proxyRefs(state), ...props }), ssrRender: homeRender });
+  const app = Vue.createSSRApp({ setup: () => ({ presentationReady: true, ...Vue.proxyRefs(state), ...props }), ssrRender: homeRender });
   app.component('MatchChatEntry', { render: () => Vue.h('button', { 'data-test': 'match-chat' }, 'Chat Live') });
+  app.component('FanSkeleton', { props: ['kind'], render() { return Vue.h('span', { 'aria-hidden': 'true', 'data-skeleton': this.kind }); } });
   app.component('FanMerchLink', { render: () => null });
   app.component('FanMerchFeatured', { render: () => null });
   app.component('FanStoriesEntry', { render: () => null });
@@ -380,7 +382,8 @@ function fixture(overrides = {}, options = {}) {
   };
   const setup = setupSfc(new URL('./FanLiveCento.vue', import.meta.url), {
     vue: options.vue || testVue, '../api': api, '../organizationTheme': brand, '../fanJourney': journey,
-    '../fanHomeAssets': options.assets || assets,
+    '../fanHomeAssets': options.assets || assets, '../fanHomeLoading': loading,
+    '../components/FanSkeleton.vue': {},
     '../fanGameArtwork': gameArtwork,
     '../games/gameWallSponsors': gameWallSponsors,
     '../sponsorPlacements': sponsorPlacements,
@@ -709,7 +712,7 @@ test('an expired shop session returns to registration without spending or losing
   assert.deepEqual(state.collection.value.items, []);
 });
 
-test('home splash waits for the session wallet, saved vote, and every home image', async (t) => {
+test('session and saved vote gate interaction, while home_ready still waits for image decoding', async (t) => {
   let finishProfile;
   let finishImages;
   let imageUrls;
@@ -721,8 +724,8 @@ test('home splash waits for the session wallet, saved vote, and every home image
           : path === '/sponsors' ? [{ id: 1, logo_data: '/sponsor.png' }] : {},
     }) },
   }, { assets: { preloadFanHomeImages: (urls) => {
-    imageUrls = urls;
-    return new Promise((resolve) => { finishImages = resolve; });
+    imageUrls = [...(imageUrls || []), ...urls];
+    if (!finishImages) return new Promise((resolve) => { finishImages = resolve; });
   } } });
   t.after(() => scope.stop());
   const loading = state.bootstrap();
@@ -732,14 +735,14 @@ test('home splash waits for the session wallet, saved vote, and every home image
   finishProfile({ ok: true, data: { registered: true, wallet: 75 } });
   while (!finishImages) await new Promise(setImmediate);
   assert.equal(state.totalCoins.value, 75);
-  assert.equal(state.isHomeLoading.value, true);
+  assert.equal(state.isHomeLoading.value, false);
   for (const url of ['/club.png', '/player.png', '/sponsor.png']) assert.ok(imageUrls.includes(url));
   assert.ok(events.some(([name, value]) => name === 'brand-change' && value.colors.primary_color === '#123456'));
   finishImages();
   await loading;
   assert.equal(state.isHomeLoading.value, false);
   assert.equal(state.organizationSport.value, 'Pallavolo');
-  assert.deepEqual(events.at(-1), ['loading-change', false]);
+  assert.deepEqual(events.filter(([name]) => name === 'loading-change').at(-1), ['loading-change', false]);
 });
 
 test('collectible artwork uses the society sport even without volleyball games and resets on society changes', async t => {
@@ -827,7 +830,7 @@ test('background collection restoration shows the equipped frame without replaci
   assert.equal(state.equippedFrame.value, '', 'header and profile both require actual frame ownership');
 });
 
-test('home stays covered until the parent has resolved the active event and saved player', async (t) => {
+test('the roster waits until the parent has resolved the active event', async (t) => {
   let playerRequests = 0;
   const { state, scope } = fixture({ apiClient: { get: async (path) => {
     if (path === '/public/players') playerRequests += 1;
@@ -839,20 +842,22 @@ test('home stays covered until the parent has resolved the active event and save
   assert.equal(playerRequests, 0);
 });
 
-test('an earlier bootstrap cannot dismiss the splash while a newer one is loading', async (t) => {
-  const downloads = [];
-  const { state, scope } = fixture({}, { assets: { preloadFanHomeImages: () => new Promise((resolve) => downloads.push(resolve)) } });
+test('an earlier bootstrap cannot unlock a new event or restore the old wallet', async (t) => {
+  const profiles = [deferred(), deferred()];
+  let calls = 0;
+  const { state, scope, props } = fixture({ fetchFanProfile: () => profiles[calls++].promise });
   t.after(() => scope.stop());
   const first = state.bootstrap();
-  while (downloads.length < 1) await new Promise(setImmediate);
+  props.eventId = 43;
   const second = state.bootstrap();
-  while (downloads.length < 2) await new Promise(setImmediate);
-  downloads[0]();
+  profiles[0].resolve({ ok: true, data: { registered: true, wallet: 250 } });
   await first;
+  assert.equal(state.totalCoins.value, 0);
   assert.equal(state.isHomeLoading.value, true);
-  downloads[1]();
+  profiles[1].resolve({ ok: true, data: { registered: false, guest_coins: 7 } });
   await second;
   assert.equal(state.isHomeLoading.value, false);
+  assert.equal(state.totalCoins.value, 7);
 });
 
 test('confirmed vote leads to quiz and an earned first badge without duplicate credits', async (t) => {
@@ -2408,4 +2413,290 @@ test('a lost minigame response retries the same round and restores cumulative pr
   assert.notEqual(ids[1], ids[2]);
   assert.equal(state.totalCoins.value, 20);
   assert.equal(state.journey.value.rewards.reaction, 20);
+});
+
+test('a fast bootstrap joins simultaneous requests and emits one ready signal', async t => {
+  const requests = [];
+  const { state, scope, reportSignals } = fixture({
+    apiClient: { get: async path => {
+      requests.push(path);
+      return { data: path === '/public/players' ? [{ id: 7 }] : {} };
+    } },
+    fetchVoteStatus: async () => { requests.push('vote-status'); return { ok: true, hasVoted: false }; },
+  });
+  t.after(() => scope.stop());
+  const first = state.bootstrap();
+  assert.equal(first, state.bootstrap());
+  await first;
+  for (const path of ['vote-status', '/public/players', '/sponsors']) {
+    assert.equal(requests.filter(item => item === path).length, 1);
+  }
+  for (const name of ['home_loading_started', 'home_ready']) {
+    assert.equal(reportSignals.filter(event => event.name === name).length, 1);
+  }
+  assert.equal(state.isHomeLoading.value, false);
+  assert.equal(state.canVote.value, true);
+});
+
+test('a slow roster keeps an inaccessible skeleton, then enables MVP before the leaderboard settles', async t => {
+  const roster = deferred();
+  const leaderboard = deferred();
+  const setup = fixture({ apiClient: { get: async path => {
+    if (path === '/public/players') return roster.promise;
+    if (path.endsWith('coins-leaderboard')) return leaderboard.promise;
+    return { data: {} };
+  } } });
+  const { state, scope, reportSignals } = setup;
+  t.after(() => scope.stop());
+  const boot = state.bootstrap();
+  await new Promise(setImmediate);
+  assert.equal(state.isHomeLoading.value, false);
+  assert.equal(state.canConfirmHomeVote.value, false);
+  const placeholder = await renderHome(setup);
+  assert.match(placeholder, /aria-hidden="true" data-skeleton="roster"/);
+  assert.doesNotMatch(placeholder, /data-test="mvp-carousel"/);
+  roster.resolve({ data: [{ id: 7, last_name: 'Rossi' }] });
+  await new Promise(setImmediate);
+  assert.match(await renderHome(setup), /data-test="mvp-carousel"/);
+  state.selectHomeMvp(state.homeMvpPlayers.value[0]);
+  assert.equal(state.canConfirmHomeVote.value, true);
+  assert.ok(!reportSignals.some(event => event.name === 'home_ready'));
+  leaderboard.resolve({ data: {} });
+  await boot;
+  assert.ok(reportSignals.some(event => event.name === 'home_ready'));
+});
+
+test('a missing session or balance never unlocks the vote or overwrites confirmed coins', async t => {
+  const { state, scope } = fixture({ fetchFanProfile: async () => ({ ok: true, data: { registered: true } }) });
+  t.after(() => scope.stop());
+  state.setCoins(81);
+  state.isWalletReady.value = true;
+  await state.bootstrap();
+  assert.equal(state.sessionError.value, true);
+  assert.equal(state.canVote.value, false);
+  assert.equal(state.totalCoins.value, 81);
+});
+
+test('session retry recovers once and reconciles a previous vote after profile rewards', async t => {
+  let attempts = 0;
+  let claims = 0;
+  const profile = deferred();
+  const { state, scope, events } = fixture({
+    fetchFanProfile: async () => ++attempts === 1 ? { ok: false } : profile.promise,
+    fetchVoteStatus: async () => ({ ok: true, hasVoted: true, playerId: 7 }),
+    claimFanJourneyReward: async () => { claims++; return { ok: false }; },
+  });
+  t.after(() => scope.stop());
+  await state.bootstrap();
+  assert.equal(state.sessionError.value, true);
+  const retry = state.bootstrap();
+  await flush();
+  assert.equal(state.canVote.value, false);
+  assert.equal(claims, 0);
+  profile.resolve({ ok: true, data: { wallet: 82, registered: true, journey_rewards: { vote: 10 } } });
+  await retry;
+  assert.equal(state.showHomeVoteReceipt.value, true);
+  assert.equal(state.totalCoins.value, 82);
+  assert.equal(state.walletMotion.value, '');
+  assert.equal(events.filter(([name]) => name === 'vote-restored').length, 1);
+  assert.equal(claims, 0);
+});
+
+test('an unverified previous vote cannot be bypassed through the game catalog', async t => {
+  let votes = 0;
+  const { state, scope } = fixture({
+    fetchVoteStatus: async () => ({ ok: false }),
+    vote: async () => { votes++; return { ok: true }; },
+  });
+  t.after(() => scope.stop());
+  await state.bootstrap();
+  await state.castVote(player);
+  assert.equal(votes, 0);
+  assert.match(state.voteStatusError.value, /verificare/);
+});
+
+test('sponsor network failure leaves no placeholder placement and reconnect restores the real catalog', async t => {
+  let calls = 0;
+  const { state, scope } = fixture({ apiClient: { get: async path => {
+    if (path !== '/sponsors') return { data: {} };
+    if (++calls === 1) throw new Error('offline');
+    return { data: [{ id: 2, logo_data: '/brand.png' }] };
+  } } });
+  t.after(() => scope.stop());
+  await state.bootstrap();
+  assert.equal(state.sponsors.value.length, 0);
+  assert.equal(state.postVoteSponsors.value.length, 0);
+  state.refreshMissingSections();
+  state.refreshMissingSections();
+  await flush();
+  assert.equal(calls, 2);
+  assert.equal(state.sponsors.value.length, 1);
+});
+
+test('post-vote logos never block confirmation, even when assigned and still decoding', async t => {
+  for (const assigned of [false, true]) {
+    const logos = deferred();
+    const { state, scope, reportSignals } = fixture({
+      apiClient: { get: async path => {
+        if (path === '/public/players') return { data: [{ id: 7, last_name: 'Rossi' }] };
+        if (path === '/organization-theme') return { data: { post_vote_sponsors: assigned ? { post_vote_left: 2 } : {} } };
+        if (path === '/sponsors') return { data: [{ id: 2, logo_data: '/left.png' }] };
+        return { data: {} };
+      } },
+    }, { assets: { preloadFanHomeImages: urls => urls.includes('/left.png') ? logos.promise : Promise.resolve() } });
+    t.after(() => scope.stop());
+    const waiting = state.bootstrap();
+    await new Promise(setImmediate);
+    state.selectHomeMvp(state.homeMvpPlayers.value[0]);
+    assert.equal(state.homeMvpSelectedId.value, 7);
+    assert.equal(state.canConfirmHomeVote.value, true);
+    assert.equal(reportSignals.some(e => e.name === 'home_ready'), false);
+    logos.resolve();
+    await waiting;
+    assert.equal(state.canConfirmHomeVote.value, true);
+    assert.equal(reportSignals.filter(e => e.name === 'home_ready').length, 1);
+  }
+});
+
+test('switching event during a roster read discards only the old response', async t => {
+  const late = deferred();
+  let calls = 0;
+  const { state, props, scope, reportSignals } = fixture({
+    apiClient: { get: async path => {
+      if (path !== '/public/players') return { data: {} };
+      if (++calls === 1) return late.promise;
+      return { data: [{ id: 8, last_name: 'Verdi' }] };
+    } },
+  });
+  t.after(() => scope.stop());
+  const previous = state.bootstrap();
+  await new Promise(setImmediate);
+  props.eventId = 43;
+  await state.bootstrap();
+  late.resolve({ data: [{ id: 7, last_name: 'Rossi' }] });
+  await previous;
+  assert.deepEqual(state.homeMvpPlayers.value.map(p => p.id), [8]);
+  assert.deepEqual(reportSignals.filter(e => e.name === 'home_ready').map(e => e.eventId), [43]);
+  assert.equal(calls, 2);
+});
+
+test('an expired or aborted read cannot later resolve as valid data', async () => {
+  const late = deferred();
+  await assert.rejects(loading.fanRead(late.promise, { timeout: 5 }), /timed out/);
+  const controller = new AbortController();
+  const pending = loading.fanRead(late.promise, { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  late.resolve({ ok: true });
+});
+
+test('opening Gioca warms just the first playable module, without starting a game or recording a round', async t => {
+  const { state, scope, props, reportSignals, window } = fixture({}, {
+    props: { activeEvent: { is_active: true, available_minigames: ['quiz', 'basketball', 'tap'] } },
+  });
+  t.after(() => scope.stop());
+  const loaded = [];
+  for (const key of state.gameLoaders.keys()) {
+    state.gameLoaders.set(key, async () => { loaded.push(key); });
+  }
+  state.quizAvailable.value = false;
+  state.openSheet('earn');
+  assert.deepEqual(loaded, ['basketball']);
+  assert.equal(state.activeGameId.value, null);
+  assert.ok(!reportSignals.some(e => e.name === 'game_opened' || e.name === 'game_started'));
+  window.navigator = { connection: { saveData: true } };
+  state.warmFirstGame();
+  assert.equal(loaded.length, 1);
+  window.navigator.connection.saveData = false;
+  props.activeEvent = { is_active: true, available_minigames: ['setter-pro'] };
+  state.warmFirstGame();
+  assert.deepEqual(loaded, ['basketball', 'volleyball']);
+});
+
+test('a late Shop waits through touch release until the original click, cancel or unmount', async () => {
+  const win = new EventTarget();
+  const guard = loading.createFanRevealGuard(win);
+  for (const end of ['click', 'pointercancel', 'blur', 'reset']) {
+    guard.reset();
+    guard.press({ isPrimary: true, pointerType: 'touch' });
+    let inserted = false;
+    const wait = guard.wait().then(() => { inserted = true; });
+    win.dispatchEvent(new Event('pointerup'));
+    await flush();
+    assert.equal(inserted, false);
+    if (end === 'reset') guard.reset();
+    else win.dispatchEvent(new Event(end));
+    await wait;
+    assert.equal(inserted, true);
+  }
+  guard.reset();
+  guard.press({ isPrimary: true, pointerType: 'mouse' });
+  assert.equal(guard.wait(), undefined);
+});
+
+test('the first confirmed vote can precede the sponsor catalog and home_ready without a second submission', async t => {
+  const catalog = deferred();
+  const votes = [];
+  const { state, scope, reportSignals } = fixture({
+    apiClient: { get: async path => {
+      if (path === '/public/players') return { data: [{ id: 7, last_name: 'Rossi' }] };
+      if (path === '/organization-theme') return { data: { post_vote_sponsors: { post_vote_left: 2 } } };
+      if (path === '/sponsors') return catalog.promise;
+      return { data: {} };
+    } },
+    vote: async request => { votes.push(request); return { ok: true }; },
+  });
+  t.after(() => scope.stop());
+  const loading = state.bootstrap();
+  await new Promise(setImmediate);
+  state.selectHomeMvp(state.homeMvpPlayers.value[0]);
+  assert.equal(state.canConfirmHomeVote.value, true);
+  await Promise.all([state.confirmHomeVote(7), state.confirmHomeVote(7)]);
+  assert.deepEqual(votes, [{ eventId: 42, playerId: 7 }]);
+  assert.equal(state.hasVoted.value, true);
+  assert.equal(state.postVoteSponsors.value.length, 0);
+  assert.ok(!reportSignals.some(e => e.name === 'home_ready'));
+  catalog.resolve({ data: [{ id: 2, logo_data: '/left.png' }] });
+  await loading;
+  assert.equal(state.postVoteSponsors.value.length, 1);
+  const lifecycle = reportSignals.map(e => e.name).filter(name =>
+    ['vote_opened', 'vote_submitted', 'vote_completed', 'home_ready'].includes(name));
+  assert.deepEqual(lifecycle, ['vote_opened', 'vote_submitted', 'vote_completed', 'home_ready']);
+});
+
+test('Save-Data and 2G suppress speculative covers and modules but allow catalog entry', async t => {
+  for (const connection of [{ saveData: true }, { effectiveType: '2g' }, { effectiveType: 'slow-2g' }]) {
+    const urls = [];
+    const { state, scope, window, reportSignals } = fixture({}, {
+      assets: { preloadFanHomeImages: async batch => { urls.push(...batch); } },
+    });
+    t.after(() => scope.stop());
+    window.navigator = { connection };
+    const modules = [];
+    for (const key of state.gameLoaders.keys()) state.gameLoaders.set(key, async () => modules.push(key));
+    await state.bootstrap();
+    const covers = new Set(Object.values(gameArtwork.FAN_GAME_ARTWORK));
+    assert.ok(!urls.some(url => covers.has(url)));
+    state.prepareCatalog();
+    assert.equal(state.artworkReady.value, false);
+    state.openSheet('earn');
+    assert.equal(state.activeSheet.value, 'earn');
+    assert.equal(state.artworkReady.value, true);
+    assert.deepEqual(modules, []);
+    assert.ok(!reportSignals.some(e => e.name === 'game_started' || e.name === 'game_opened'));
+  }
+});
+
+test('pointer, focus and click share the first eligible game preparation', t => {
+  const { state, scope } = fixture({}, {
+    props: { activeEvent: { is_active: true, available_minigames: ['reaction', 'basketball'] } },
+  });
+  t.after(() => scope.stop());
+  const loaded = [];
+  for (const key of state.gameLoaders.keys()) state.gameLoaders.set(key, async () => loaded.push(key));
+  state.prepareCatalog();
+  state.prepareCatalog();
+  state.openSheet('earn');
+  assert.deepEqual(loaded, ['reaction']);
+  assert.equal(state.activeGameId.value, null);
 });

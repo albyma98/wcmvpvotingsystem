@@ -1,4 +1,5 @@
-import { createApp } from "vue";
+import { createApp, defineAsyncComponent } from "vue";
+import { initPostHog, isUntrackedPage } from "./lib/posthog";
 import "./style.css";
 import "./assets/admin-theme.css";
 import { clubMVPEntryRoute, resolveClubDomain } from "./clubDomain";
@@ -7,7 +8,13 @@ async function boot() {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
-    const domain = await resolveClubDomain(fetch, controller.signal);
+    const lookup = resolveClubDomain(fetch, controller.signal);
+    // Only the static shell can overlap tenant resolution. No mount, API
+    // calls or tracking until the server has selected the canonical host.
+    const fanEntry = /^\/[^/]+\/new\/?$/.test(window.location.pathname);
+    const shell = fanEntry ? import("./App.vue") : null;
+    shell?.catch(() => {}); // The domain lookup may redirect before we await it.
+    const domain = await lookup;
     if (domain && window.location.hostname !== domain.primaryHostname) {
       const destination = new URL(window.location.href);
       destination.protocol = "https:";
@@ -22,15 +29,22 @@ async function boot() {
       createApp(ClubMVPView, { slug: mvp.clubSlug, matchId: mvp.matchId, customDomain: Boolean(domain) }).mount("#app");
       return;
     }
-    const [{ default: App }, { QrcodeStream, QrcodeDropZone, QrcodeCapture }, { initPostHog }] = await Promise.all([
-      import("./App.vue"), import("vue-qrcode-reader"), import("./lib/posthog"),
+    // Warm the same dynamic module Vue will use, in parallel with the app
+    // shell. App still owns route selection, mounting and the splash fallback.
+    if (!domain && fanEntry) {
+      void import("./views/FanLiveCento.vue").catch(() => {});
+    }
+    // Keep the synchronous SPA replay stop hook, without shipping the SDK
+    // on a direct visit to an untracked page.
+    const [{ default: App }, tracking] = await Promise.all([
+      shell ?? import("./App.vue"), isUntrackedPage() ? null : import("posthog-js"),
     ]);
-    initPostHog();
+    if (tracking) initPostHog(tracking.default);
     const app = createApp(App);
     app.provide("clubDomain", domain);
-    app.component("QrcodeStream", QrcodeStream);
-    app.component("QrcodeDropZone", QrcodeDropZone);
-    app.component("QrcodeCapture", QrcodeCapture);
+    for (const name of ["QrcodeStream", "QrcodeDropZone", "QrcodeCapture"]) {
+      app.component(name, defineAsyncComponent(() => import("vue-qrcode-reader").then(module => module[name])));
+    }
     app.mount("#app");
   } catch {
     const message = document.createElement("p");

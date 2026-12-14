@@ -379,3 +379,28 @@ test('two simultaneously visible copies of a sponsor placement count once', asyn
   assert.equal(f.events().filter(({ name }) => name === 'sponsor_view').length, 1);
   f.telemetry.stop();
 });
+
+test('leaving before home_ready delivers the attributed page and vote, without manufacturing readiness', async () => {
+  const token = 'ab'.repeat(16);
+  const location = { href: `https://test.invalid/club/new?utm_source=qr-led&abx_qr=${token}` };
+  const f = fixture(undefined, { location, context: () => ({ organization_slug: 'club' }) });
+  f.telemetry.record('home_loading_started');
+  f.telemetry.start({ vote_available: true });
+  f.telemetry.record('vote_opened');
+  f.telemetry.record('vote_submitted', { player_id: 7 });
+  f.telemetry.record('vote_completed', { player_id: 7 });
+  f.listeners.get('pagehide')();
+  await f.advance(1);
+  assert.equal(f.sent.length, 1);
+  const [eventId, batch, headers, options] = f.sent[0];
+  assert.equal(eventId, 42);
+  assert.equal(options.keepalive, true);
+  assert.equal(headers['X-Device-ID'], 'guest');
+  assert.deepEqual(batch.map(e => e.name), [
+    'home_loading_started', 'visit_started', 'page_view', 'vote_opened', 'vote_submitted', 'vote_completed', 'page_leave',
+  ]);
+  assert.equal(new Set(batch.map(e => e.session_id)).size, 1);
+  assert.equal(batch[2].metadata.entry_channel, 'led');
+  assert.equal(batch[2].qr_arrival, token);
+  f.telemetry.stop();
+});

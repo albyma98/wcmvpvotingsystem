@@ -15,6 +15,7 @@ const props = defineProps({
   matchdayReady: { type: Boolean, default: true },
   includeFeatured: Boolean,
   sheet: Boolean,
+  beforeReveal: Function,
 });
 const emit = defineEmits(['open', 'featured']);
 const visible = ref(false);
@@ -29,6 +30,7 @@ watch(() => [props.slug, props.eventId, props.matchdayReady], async ([slug, even
   const includeFeatured = props.includeFeatured && matchdayReady;
   try {
     const summary = await fetchMerchSummary(slug, controller.signal, matchdayReady ? eventId : 0, includeFeatured);
+    if (!controller.signal.aborted && props.beforeReveal) await props.beforeReveal();
     if (controller.signal.aborted) return;
     visible.value = Boolean(summary?.settings?.enabled && summary.settings.visible);
     if (includeFeatured) emit('featured', summary?.settings?.enabled ? summary.featured_product || null : null);
