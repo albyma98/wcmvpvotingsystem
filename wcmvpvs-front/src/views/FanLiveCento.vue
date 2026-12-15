@@ -48,7 +48,13 @@
               <div class="mvp-receipt-copy">
                 <h1 id="home-mvp-title" ref="homeMvpTitle" tabindex="-1" :aria-describedby="votedPlayerCard.fullName !== 'Il tuo MVP' ? 'home-mvp-player' : undefined">Hai votato il tuo MVP!</h1>
                 <p v-if="votedPlayerCard.fullName !== 'Il tuo MVP'" id="home-mvp-player">{{ votedPlayerCard.fullName }}</p>
-                <p v-if="homeVoteReward" class="mvp-receipt-reward" role="status">+{{ homeVoteReward }} monete <span class="coin" aria-hidden="true"></span></p>
+                <p v-if="homeVoteReward" class="mvp-receipt-reward" role="status">
+                  +{{ homeVoteReward }} <span class="coin" aria-hidden="true"></span>
+                  <span v-if="rewardCue?.unlock && !homeVoteFlight && !activeSheet && !activeGameId" class="inline-achievement">
+                    <FanRewardSeal medal :animate="rewardCue.animate" /> {{ FAN_BADGE_NAME }}
+                  </span>
+                  <template v-else>monete</template>
+                </p>
               </div>
               <button v-if="showMatchSummary" class="mvp-secondary" type="button" @click="openHomeAction('match-summary')">Riepilogo</button>
               <button v-else-if="canVote" class="mvp-secondary" type="button" :disabled="isVoting || shopBusy" @click="editHomeVote">Modifica voto</button>
@@ -295,11 +301,13 @@
         <div ref="voteResultEl" class="sheet-body vote-result" :class="{ 'is-mvp-result': celebrationKind === 'vote' && sheetRendered('vote-result') }">
           <div class="vote-result-summary">
             <FanMvpCelebration v-if="celebrationKind === 'vote' && sheetRendered('vote-result')" :key="voteRevealRevision" :player="votedPlayerCard" :club-logo-url="homeLogoUrl" compact />
-            <span v-else class="vote-result-avatar" aria-hidden="true">{{ progress.unlocked ? '🏅' : '🎉' }}</span>
+            <span v-else-if="sheetRendered('vote-result')" class="vote-result-avatar" aria-hidden="true">
+              <FanRewardSeal :animate="rewardCue?.animate" />
+            </span>
             <div class="vote-result-copy">
               <h2>{{ celebrationKind === 'vote' ? `Hai votato ${displayVotedName || 'il tuo MVP'}!` : `${celebrationName} completato!` }}</h2>
               <div class="vote-result-status" role="status" aria-live="polite" aria-atomic="true">
-                <div v-if="voteBonusCoins" :key="`${celebrationKind}-${voteRevealRevision}-${voteBonusCoins}`" class="vote-result-bonus">
+                <div v-if="voteBonusCoins" :key="`${celebrationKind}-${voteRevealRevision}-${voteBonusCoins}`" class="vote-result-bonus" :class="{ 'has-reward-motion': rewardCue?.animate }">
                   <span class="vote-reward-amount">+{{ voteBonusCoins }} <span ref="voteBonusEl" class="coin" aria-hidden="true"></span></span>
                   <span class="vote-reward-copy"><b>{{ celebrationKind === 'vote' ? 'Il tuo tifo vale!' : 'Bonus conquistato!' }}</b><small>Monete salvate · +{{ voteBonusCoins }} punti partecipazione</small></span>
                 </div>
@@ -313,10 +321,7 @@
             <h3>Crea il tuo profilo tifoso</h3>
             <ul><li><span aria-hidden="true">🪙</span>Salva le tue monete</li><li><span aria-hidden="true">🏆</span>Entra nella classifica tifosi</li><li><span aria-hidden="true">🎁</span><strong>Potrai essere selezionato per i gadget</strong></li></ul>
           </div>
-          <div v-else class="vote-result-goal" :class="{ 'is-unlocked': progress.unlocked }">
-            <div class="vote-goal-heading"><span class="vote-goal-medal" aria-hidden="true">{{ progress.unlocked ? '🏅' : '★' }}</span><span><small>{{ progress.unlocked ? 'TRAGUARDO RAGGIUNTO' : 'IL TUO PROSSIMO TRAGUARDO' }}</small><b>{{ progress.unlocked ? `Badge ${FAN_BADGE_NAME} sbloccato!` : `Mancano ${progress.remaining} monete al primo badge` }}</b></span><strong>{{ progress.current }}<small>/{{ FIRST_FAN_GOAL }}</small></strong></div>
-            <div class="journey-bar"><span :key="`${celebrationKind}-${voteRevealRevision}-${progress.current}`" :class="{ 'is-rewarded': voteBonusCoins > 0 }" :style="{ width: `${progress.percent}%`, '--goal-from': `${Math.min(100, Math.max(0, progress.earned - voteBonusCoins) / FIRST_FAN_GOAL * 100)}%` }"></span></div>
-          </div>
+          <FanRewardGoal v-else-if="sheetRendered('vote-result')" :progress="progress" :cue="rewardCue" />
           <p v-if="coinError" class="sheet-empty error" role="alert">{{ coinError }}</p>
         </div>
         <div class="vote-result-actions">
@@ -384,6 +389,7 @@
           <div class="wallet-total"><span class="coin" aria-hidden="true"></span><strong>{{ isWalletReady ? totalCoins : '—' }}</strong><span>monete disponibili</span></div>
           <div class="wallet-actions"><button type="button" class="btn-vote" @click="openSheet('earn')">Guadagna</button><button type="button" class="btn-vote" @click="openSheet('spend')">Usa le monete</button></div>
           <p class="sheet-sub">{{ hasLoadedCollection ? participationPoints : '—' }} punti partecipazione. Ogni moneta guadagnata vale 1 punto: i punti restano anche quando spendi.</p>
+          <FanRewardGoal v-if="sessionChecked" :progress="progress" />
           <h3 class="section-label">Ultimi movimenti</h3>
           <div v-if="isLoadingWallet && !walletMovements.length" role="status">
             <span class="sr-only">Caricamento wallet…</span>
@@ -433,17 +439,34 @@
 
       <div class="sheet collectible-sheet" :class="{ open: activeSheet === 'collectible' }" role="dialog" :aria-modal="activeSheet === 'collectible' ? 'true' : undefined" :aria-label="selectedCollectible?.title || 'Il tuo oggetto'" :aria-hidden="activeSheet !== 'collectible'" :inert="activeSheet !== 'collectible'">
         <div class="grabber"></div>
-        <div class="sheet-head"><div><div class="sheet-title">{{ selectedCollectible?.title }}</div><div class="sheet-sub" role="status">{{ isCollectibleNew ? 'Aggiunta alla tua collezione!' : isCollectiblePreview ? 'Anteprima' : 'Nella tua collezione' }}</div></div><button type="button" class="close" aria-label="Chiudi oggetto" @click="closeCollectible">✕</button></div>
+        <div class="sheet-head">
+          <div class="collectible-heading" :class="{ 'is-celebrating': collectibleMotion }">
+            <div class="sheet-title">{{ selectedCollectible?.title }}</div>
+            <div class="sheet-sub" role="status">
+              <FanRewardSeal v-if="isCollectibleNew" :animate="collectibleMotion" />
+              {{ isCollectibleNew ? 'Aggiunta alla tua collezione!' : isCollectiblePreview ? 'Anteprima' : 'Nella tua collezione' }}
+            </div>
+          </div>
+          <button type="button" class="close" aria-label="Chiudi oggetto" @click="closeCollectible">✕</button>
+        </div>
         <div v-if="selectedCollectible && sheetRendered('collectible')" class="sheet-body collectible-body">
-          <div :key="collectibleRevealRevision" class="collectible-stage" :class="{ 'is-new': isCollectibleNew, 'is-frame': selectedCollectible.kind === 'frame' }">
-            <template v-if="selectedCollectible.kind === 'frame'"><FanAvatar :name="profileNickname" framed :size="210" /><b class="collectible-fan-name">{{ profileNickname }}</b><span class="collectible-club-name">{{ homeName }}</span></template>
-            <FanMatchCard v-else :memory="selectedCollectible" :club-name="homeName" :club-logo-url="homeLogoUrl" :sport="organizationSport" />
+          <div :key="collectibleRevealRevision" class="collectible-stage" :class="{ 'is-new': isCollectibleNew, 'is-celebrating': collectibleMotion, 'is-frame': selectedCollectible.kind === 'frame' }">
+            <div class="collectible-art">
+              <FanAvatar v-if="selectedCollectible.kind === 'frame'" :name="profileNickname" framed :size="210" />
+              <FanMatchCard v-else :memory="selectedCollectible" :club-name="homeName" :club-logo-url="homeLogoUrl" :sport="organizationSport" />
+              <span v-if="collectibleMotion" class="fan-foil" aria-hidden="true"></span>
+            </div>
+            <template v-if="selectedCollectible.kind === 'frame'">
+              <b class="collectible-fan-name">{{ profileNickname }}</b>
+              <span class="collectible-club-name">{{ homeName }}</span>
+            </template>
           </div>
           <p v-if="selectedCollectible.kind === 'frame'" class="collectible-description">La tua cornice sull’avatar, nel profilo e in classifica.</p>
           <p v-else class="collectible-description">Il ricordo della tua partita, da ritrovare nella collezione.</p>
           <p v-if="walletError" class="sheet-empty error" role="alert">{{ walletError }}</p>
           <button v-if="isCollectiblePreview" type="button" class="btn-vote" :disabled="shopBusy || isLoadingWallet || Boolean(walletError) || (isRegistered && totalCoins < Number(selectedCollectible.cost))" @click="redeem(selectedCollectible)">{{ redeeming ? 'Salvataggio…' : `Ottieni · ${selectedCollectible.cost} monete` }}</button>
           <button v-else-if="selectedCollectible.kind === 'frame'" type="button" class="btn-vote" :disabled="shopBusy" @click="equipCollectionItem(equippedFrame === 'club_frame' ? '' : 'club_frame')">{{ equipping ? 'Salvataggio…' : equippedFrame === 'club_frame' ? 'Togli la cornice' : 'Indossa la cornice' }}</button>
+          <FanNotice v-if="activeSheet === 'collectible'" :notice="feedback" @dismiss="dismiss" />
           <p v-if="isCollectiblePreview && totalCoins < Number(selectedCollectible.cost)" class="sheet-sub">Ti mancano {{ Number(selectedCollectible.cost) - totalCoins }} monete.</p>
           <button type="button" class="journey-next" @click="isCollectiblePreview ? closeCollectible() : openProfile()">{{ isCollectiblePreview ? 'Torna allo shop' : 'Apri il tuo profilo →' }}</button>
         </div>
@@ -467,12 +490,16 @@
           </div>
           <button class="close" type="button" aria-label="Chiudi classifica tifosi" @click="closeSheets">✕</button>
         </div>
-        <div v-if="sheetRendered('leaderboard')" class="sheet-body">
-          <div class="leaderboard-periods" role="group" aria-label="Periodo classifica">
+        <div v-if="sheetRendered('leaderboard')" class="sheet-body" @scroll="cancelRankMotion">
+          <div class="leaderboard-periods" :class="{ 'is-event': leaderboardPeriod === 'event' }" role="group" aria-label="Periodo classifica">
             <button type="button" :class="{ active: leaderboardPeriod === 'general' }" :aria-pressed="leaderboardPeriod === 'general'" @click="selectLeaderboardPeriod('general')">Generale</button>
             <button type="button" :class="{ active: leaderboardPeriod === 'event' }" :aria-pressed="leaderboardPeriod === 'event'" @click="selectLeaderboardPeriod('event')">Questa giornata</button>
           </div>
-          <p class="sheet-sub leaderboard-period-description">{{ leaderboardPeriod === 'event' ? 'Punti guadagnati in questa partita' : 'Punti totali guadagnati nella società' }}</p>
+          <div class="rank-status">
+            <FanNotice v-if="activeSheet === 'leaderboard' && !streamInterrupted" :notice="feedback" @dismiss="dismiss" />
+            <p v-if="streamInterrupted" class="sheet-sub" role="status">Aggiornamenti in pausa. Riconnessione in corso…</p>
+            <p v-else :key="leaderboardPeriod" class="sheet-sub fan-reveal">{{ leaderboardPeriod === 'event' ? 'Punti guadagnati in questa partita' : 'Punti totali guadagnati nella società' }}</p>
+          </div>
           <div v-if="isLoadingLeaderboard && !leaderboardRows.length" role="status">
             <span class="sr-only">Caricamento classifica…</span>
             <FanSkeleton v-if="activeSheet === 'leaderboard'" kind="rows" />
@@ -483,8 +510,9 @@
           <div v-else-if="!leaderboardRows.length" class="sheet-empty">
             {{ eventId ? 'Gioca e vota per popolare la classifica.' : 'La classifica sarà disponibile con un evento attivo.' }}
           </div>
-          <ol v-if="leaderboardRows.length && !leaderboardError" class="leaderboard-list fan-reveal" :aria-label="leaderboardPeriod === 'event' ? 'Classifica tifosi di questa giornata' : 'Classifica generale tifosi della società'" :aria-busy="isLoadingLeaderboard">
-            <li v-for="row in leaderboardRows" :key="row.rank" class="row-item leaderboard-row" :class="{ 'leaderboard-self': row.is_me }" :aria-current="row.is_me ? 'true' : undefined">
+          <ol ref="rankingList" v-if="leaderboardRows.length && !leaderboardError" class="leaderboard-list fan-reveal" :aria-label="leaderboardPeriod === 'event' ? 'Classifica tifosi di questa giornata' : 'Classifica generale tifosi della società'" :aria-busy="isLoadingLeaderboard">
+            <li v-for="(row, index) in leaderboardRows" :key="rankKeys[index]" class="row-item leaderboard-row" :class="{ 'leaderboard-self': row.is_me }" :aria-current="row.is_me ? 'true' : undefined">
+              <span v-if="row.is_me" class="rank-accent" aria-hidden="true"></span>
               <span class="rank leaderboard-rank" :class="row.rank <= 3 ? `r${row.rank}` : ''">{{ row.rank }}</span>
               <FanAvatar :name="row.name" :framed="row.equipped_frame === 'club_frame'" :size="36" />
               <span class="row-copy"><b>{{ row.name }}</b><span v-if="row.is_me">Tu</span></span>
@@ -504,7 +532,7 @@
           <div v-if="finalMvpPlayers.length" class="final-mvp-cards">
             <FanPlayerCard v-for="player in finalMvpPlayers" :key="player.id" :player="player" :club-logo-url="homeLogoUrl" />
           </div>
-          <div v-if="progress.unlocked" class="row-item leaderboard-row journey-badge"><span class="avatar" aria-hidden="true">🏅</span><span class="row-copy"><b>{{ FAN_BADGE_NAME }}</b><span>Il tuo badge digitale della partita</span></span></div>
+          <div v-if="progress.unlocked" class="row-item leaderboard-row journey-badge"><FanRewardSeal medal /><span class="row-copy"><b>{{ FAN_BADGE_NAME }}</b><span>Il tuo badge digitale della partita</span></span></div>
           <p class="sheet-sub">{{ leaderboardUser ? `La tua posizione nella società: #${leaderboardUser.rank}` : 'Grazie per aver partecipato alla serata.' }}</p>
           <button v-if="hasFeedbackSurvey && !hasSubmittedFeedback" class="btn-vote" type="button" @click="openInlineFeedback">Com’è andata? Lascia il tuo feedback</button>
           <p v-else-if="hasSubmittedFeedback" class="sheet-sub">Feedback ricevuto, grazie!</p>
@@ -538,15 +566,17 @@
         </div>
         <div ref="profileBodyEl" class="sheet-body profile-body">
           <a v-if="organizationSlug" class="merch-orders-link" :href="`/${encodeURIComponent(organizationSlug)}/new/orders`">I miei ordini e prenotazioni <span aria-hidden="true">→</span></a>
-          <FanCollectionPanel v-if="sheetRendered('profile')" :nickname="profileNickname" :club-name="homeName" :club-logo-url="homeLogoUrl" :sport="organizationSport" :registered="isRegistered" :collection="hasLoadedCollection ? collection : null" :loading="isLoadingWallet" :busy="shopBusy" :error="walletError" @equip="equipCollectionItem" @open-shop="openSheet('spend')" @inspect="inspectCollectible">
+          <FanCollectionPanel v-if="sheetRendered('profile')" :nickname="profileNickname" :club-name="homeName" :club-logo-url="homeLogoUrl" :sport="organizationSport" :registered="isRegistered" :collection="hasLoadedCollection ? collection : null" :active="activeSheet === 'profile'" :initially-expanded="returnMemoryId !== null" :loading="isLoadingWallet && !hasLoadedCollection" :busy="shopBusy" :error="walletError" @equip="equipCollectionItem" @open-shop="openSheet('spend')" @inspect="inspectCollectible">
             <template #identity-action>
-              <button class="profile-edit" type="button" :aria-expanded="isNicknameEditorOpen" aria-controls="profile-nickname-editor" @click="toggleNicknameEditor">{{ isNicknameEditorOpen ? 'Annulla' : 'Modifica nickname' }}</button>
+              <button ref="nicknameToggle" class="profile-edit" type="button" :aria-expanded="isNicknameEditorOpen" aria-controls="profile-nickname-editor" @click="toggleNicknameEditor">{{ isNicknameEditorOpen ? 'Annulla' : 'Modifica nickname' }}</button>
             </template>
             <template #profile-actions>
               <div v-if="isNicknameEditorOpen" id="profile-nickname-editor" class="nick-editor">
                 <label class="nick-field">Nickname
                   <input
+                    ref="nicknameInput"
                     v-model.trim="nicknameDraft"
+                    :aria-describedby="nicknameError ? 'profile-nickname-error' : undefined"
                     type="text"
                     minlength="3"
                     maxlength="24"
@@ -564,8 +594,8 @@
                   {{ isSavingNickname ? 'Salvataggio…' : 'Aggiorna' }}
                 </button>
               </div>
-              <p v-if="nicknameError" class="nick-msg error" role="alert">{{ nicknameError }}</p>
-              <p v-else-if="nicknameSuccess" class="nick-msg ok" role="status">{{ nicknameSuccess }}</p>
+              <p v-if="nicknameError" id="profile-nickname-error" class="nick-msg error" role="alert">{{ nicknameError }}</p>
+              <FanNotice v-if="activeSheet === 'profile'" :notice="feedback" @dismiss="dismiss" />
               <div v-if="isRegistered" ref="fanStoriesProfileHost" class="fan-stories-profile-host"></div>
               <button v-if="!isRegistered" class="profile-signin" type="button" @click="openRegistration()">
                 <span><strong>Accedi o crea il tuo profilo</strong><small>Conserva monete, punti e collezione</small></span>
@@ -588,7 +618,12 @@
       <div v-if="activeGameId" class="game-overlay">
         <header class="game-head">
           <button class="close" type="button" aria-label="Indietro" :disabled="isBasketballSaving || isPlaymakerSaving || isCrossoverSaving || isVolleyballSaving" @click="closeGame">←</button>
-          <div class="game-title">{{ games[activeGameId]?.title }}</div>
+          <div class="game-title">
+            <span v-if="rewardCue?.unlock" class="inline-achievement" role="status">
+              <FanRewardSeal medal :animate="rewardCue.animate" /> {{ FAN_BADGE_NAME }} sbloccato
+            </span>
+            <template v-else>{{ games[activeGameId]?.title }}</template>
+          </div>
           <button class="close" type="button" aria-label="Chiudi" :disabled="isBasketballSaving || isPlaymakerSaving || isCrossoverSaving || isVolleyballSaving" @click="closeGame">✕</button>
         </header>
         <div v-if="coinError" class="game-credit-error" role="alert"><p>{{ coinError }}</p><button v-if="pendingGameClaim" type="button" class="journey-next" :disabled="isSavingCoins" @click="onGameClaim(pendingGameClaim)">Riprova il salvataggio</button></div>
@@ -725,7 +760,9 @@
       @finished="finishHomeVoteFlight"
     />
     <div class="coin-flight-layer" aria-hidden="true"><span v-for="(flight, index) in coinFlights" :key="index" class="coin coin-flight" :style="flight"></span></div>
-    <FanRegistrationPromptModal v-if="isRegistrationOpen" v-model="isRegistrationOpen" :trigger="registrationTrigger" :reward-label="registrationRewardLabel" :club-name="homeName" :organization-slug="organizationSlug" :theme-style="themeStyle" :wallet-coins="totalCoins" :on-submit="registerJourneyFan" :on-login="loginJourneyFan" @completed="completeRegistration" @dismissed="dismissRegistration" @telemetry="onFormTelemetry" />
+    <FanRegistrationPromptModal community-motion v-if="isRegistrationOpen" v-model="isRegistrationOpen" :trigger="registrationTrigger" :reward-label="registrationRewardLabel" :club-name="homeName" :organization-slug="organizationSlug" :theme-style="themeStyle" :wallet-coins="totalCoins" :on-submit="registerJourneyFan" :on-login="loginJourneyFan" @completed="completeRegistration" @dismissed="dismissRegistration" @telemetry="onFormTelemetry">
+      <template #confirmation><FanRewardSeal /></template>
+    </FanRegistrationPromptModal>
     <FanMerchShop
       v-if="merchRequest"
       :key="`${organizationSlug}:${eventId}`"
@@ -761,6 +798,11 @@ import FanMvpRoster from '../components/FanMvpRoster.vue';
 import FanMvpCelebration from '../components/FanMvpCelebration.vue';
 import FanMvpVoteFlight from '../components/FanMvpVoteFlight.vue';
 import FanCollectionPanel from '../components/FanCollectionPanel.vue';
+import FanNotice from '../components/FanNotice.vue';
+import { useFanMotion, useFanNotice } from '../fanLiveMotion';
+import { useFanRanking } from '../fanRanking';
+import FanRewardSeal from '../components/FanRewardSeal.vue';
+import FanRewardGoal from '../components/FanRewardGoal.vue';
 import FanAvatar from '../components/FanAvatar.vue';
 import FanStoriesEntry from '../components/FanStoriesEntry.vue';
 import FanMatchCard from '../components/FanMatchCard.vue';
@@ -911,7 +953,11 @@ const nicknameDraft = ref('');
 const isNicknameEditorOpen = ref(false);
 const isSavingNickname = ref(false);
 const nicknameError = ref('');
-const nicknameSuccess = ref('');
+const nicknameInput = ref(null);
+const nicknameToggle = ref(null);
+const fieldMotion = useFanMotion();
+const { feedback, notify, dismiss } = useFanNotice();
+const streamInterrupted = ref(false);
 const hasVoted = ref(false);
 const votedPlayerId = ref(null);
 const localVoted = ref(null); // giocatore votato in questa sessione (feedback immediato)
@@ -1028,7 +1074,10 @@ watch(activeSheet, async (current, previous, onCleanup) => {
     const panel = phone.querySelector('.sheet.open');
     if (panel && !panel.contains(document.activeElement)) {
       panel.tabIndex = -1;
-      panel.focus({ preventScroll: true });
+      const memory = current === 'profile' && returnMemoryId.value !== null
+        ? panel.querySelector(`[data-memory-event="${returnMemoryId.value}"]`) : null;
+      (memory || panel).focus({ preventScroll: true });
+      memory?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
     }
   } else {
     const trigger = previous === 'info' ? platformInfoTriggerRef.value
@@ -1067,7 +1116,7 @@ watch([totalCoins, isHomeLoading, () => props.presentationReady, homeVoteFlight,
     walletMotion.value = '';
     if (!loading && ready && flying) return;
     const hydrated = ready && wasReady && !loading && !wasLoading;
-    if (hydrated && !pulsing && activeSheet.value !== 'vote-result' && balance !== visibleBalance && !prefersReducedMotion()) {
+    if (hydrated && !pulsing && !activeGameId.value && activeSheet.value !== 'vote-result' && balance !== visibleBalance && canAnimateReward()) {
       walletMotion.value = balance > visibleBalance ? 'is-credit' : 'is-debit';
     }
     visibleBalance = balance;
@@ -1107,6 +1156,8 @@ const equippedFrame = computed(() => {
 const selectedCollectible = ref(null);
 const isCollectiblePreview = ref(false);
 const isCollectibleNew = ref(false);
+const returnMemoryId = ref(null);
+const collectibleMotion = ref(false);
 const collectibleOrigin = ref('spend');
 const collectibleRevealRevision = ref(0);
 const shopMatchMemory = computed(() => ({
@@ -1288,6 +1339,47 @@ function loadJourney() {
 function prefersReducedMotion() {
   return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 }
+// Visual context lives only for the current receipt. Restoring a profile,
+// refreshing the wallet or receiving a badge list never creates a cue.
+const rewardCue = ref(null);
+const { list: rankingList, keys: rankKeys, cancel: cancelRankMotion } = useFanRanking(leaderboardRows, () =>
+  activeSheet.value === 'leaderboard' && !leaderboardError.value ? walletScope() + ':' + leaderboardPeriod.value : '');
+watch([activeSheet, leaderboardPeriod, homeVoteFlight, isRegistrationOpen, activeGameId, rewardCue,
+  () => props.organizationSlug, () => props.eventId], () => {
+  dismiss();
+  fieldMotion.cancel();
+}, { flush: 'sync' });
+let motionEpoch = 0;
+let motionPreference;
+function canAnimateReward() {
+  return !isDisposed && !window.document?.hidden && !prefersReducedMotion();
+}
+function rewardSnapshot() {
+  return { epoch: motionEpoch, progress: progress.value,
+    owned: collection.value.badges.some(b => b?.key === 'tifoso_attivo' && Number(b.event_id) === props.eventId) };
+}
+function presentReward(before, coins) {
+  if (before.epoch !== motionEpoch || !(coins > 0) || window.document?.hidden) return;
+  const current = progress.value;
+  const unlock = !before.owned && !before.progress.unlocked && current.unlocked &&
+    current.earned - coins < FIRST_FAN_GOAL;
+  rewardCue.value = { from: before.progress.percent, unlock, animate: canAnimateReward() };
+}
+function resetRewardCue() {
+  rewardCue.value = null;
+  collectibleMotion.value = false;
+}
+function interruptRewards() {
+  dismiss();
+  motionEpoch++;
+  if (rewardCue.value) rewardCue.value.animate = false;
+  collectibleMotion.value = false;
+  walletMotion.value = '';
+  window.clearTimeout(voteRevealTimer);
+  isVoteRevealRunning.value = false;
+  pendingVoteCoinAnimation = false;
+  clearEarnedCoinAnimation();
+}
 function clearEarnedCoinAnimation() {
   coinAnimationRevision += 1;
   window.clearTimeout(coinAnimationTimer);
@@ -1319,12 +1411,18 @@ function animateVoteReward() {
   else animateEarnedCoins();
 }
 async function animateEarnedCoins() {
-  if (isDisposed || prefersReducedMotion() || activeSheet.value !== 'vote-result') return;
+  if (!canAnimateReward() || activeSheet.value !== 'vote-result') return;
   const revision = ++coinAnimationRevision;
-  walletPulse.value = true;
   await nextTick();
   if (isDisposed || revision !== coinAnimationRevision || activeSheet.value !== 'vote-result') return;
   if (activeSheet.value === 'vote-result' && walletEl.value && voteResultEl.value) {
+    // The result sheet can still be below the viewport on the first frame.
+    const panel = voteResultEl.value.closest?.('.sheet');
+    const transition = panel?.getAnimations?.().find(a => a.transitionProperty === 'transform');
+    if (transition) {
+      try { await transition.finished; } catch { if (revision === coinAnimationRevision) clearEarnedCoinAnimation(); return; }
+      if (revision !== coinAnimationRevision || !canAnimateReward() || activeSheet.value !== 'vote-result') return;
+    }
     const from = (voteBonusEl.value || voteResultEl.value).getBoundingClientRect();
     const to = walletEl.value.getBoundingClientRect();
     const startY = voteBonusEl.value ? from.top + from.height / 2 : from.top + 60;
@@ -1338,6 +1436,7 @@ async function animateEarnedCoins() {
       animationDelay: `${index * 50}ms`,
     }));
   }
+  walletPulse.value = true;
   window.clearTimeout(coinAnimationTimer);
   coinAnimationTimer = window.setTimeout(() => { walletPulse.value = false; coinFlights.value = []; }, 1100);
 }
@@ -1698,6 +1797,9 @@ function openSheet(id) {
     openRegistration(id === 'wallet' ? 'wallet' : 'profile_overlay');
     return;
   }
+  returnMemoryId.value = id === 'profile' && activeSheet.value === 'collectible' && collectibleOrigin.value === 'profile'
+    ? Number(selectedCollectible.value?.event_id) : null;
+  resetRewardCue();
   sheetRevision += 1;
   if (id !== 'vote-result') cancelVotePresentation();
   recordSectionChange(id);
@@ -1716,6 +1818,7 @@ function openSheet(id) {
   if (['wallet', 'spend', 'profile'].includes(id)) return loadWallet();
 }
 function closeSheets() {
+  resetRewardCue();
   const wasPlatformInfo = activeSheet.value === 'info';
   sheetRevision += 1;
   cancelVotePresentation();
@@ -1741,12 +1844,18 @@ function trapPlatformInfoFocus(event) {
   }
 }
 function showCollectible(item, { preview = false, reveal = false, origin = 'spend' } = {}) {
+  const replacingPreview = activeSheet.value === 'collectible' && isCollectiblePreview.value;
   selectedCollectible.value = { ...item };
   isCollectiblePreview.value = preview;
   isCollectibleNew.value = reveal;
   collectibleOrigin.value = origin;
   collectibleRevealRevision.value += 1;
   openSheet('collectible');
+  collectibleMotion.value = reveal && canAnimateReward();
+  if (replacingPreview && !preview) {
+    // The disabled purchase button is replaced in the same dialog.
+    nextTick(() => phoneEl.value?.querySelector('.collectible-sheet.open .close')?.focus({ preventScroll: true }));
+  }
 }
 function previewCollectible(item) {
   if (shopBusy.value || !catalog.value.some((entry) => entry.key === item?.key)) return;
@@ -1919,6 +2028,8 @@ async function grantCoins(delta, key, roundId = '') {
 async function retryVoteBonus({ inline = false } = {}) {
   if (!journey.value.pendingVoteBonus) return;
   const scope = walletScope();
+  const before = rewardSnapshot();
+  const panel = sheetRevision;
   const result = await grantCoins(VOTE_REWARD, 'vote');
   if (scope === walletScope()) {
     if (!result.ok) recordFanEvent('vote_reward_failed', { reason: 'save_failed' });
@@ -1929,9 +2040,10 @@ async function retryVoteBonus({ inline = false } = {}) {
     journey.value.pendingVoteBonus = false;
     saveJourney();
     homeVoteReward.value = journey.value.rewards.vote || homeVoteReward.value;
+    if (panel === sheetRevision && (inline || activeSheet.value === 'vote-result')) presentReward(before, result.coins);
     if (!inline) {
       voteBonusCoins.value = result.coins;
-      if (result.coins) animateVoteReward();
+      if (result.coins && rewardCue.value?.animate) animateVoteReward();
     }
   }
 }
@@ -2012,6 +2124,7 @@ function applyLiveGameCredit(key, receipt, totalField) {
   const earned = Number(receipt[totalField]);
   if (!Number.isInteger(wallet) || wallet < 0 || !Number.isInteger(earned) || earned < 0) return;
   const previousEarned = journey.value.rewards[key] || 0;
+  const before = rewardSnapshot();
   setCoins(wallet);
   isWalletReady.value = true;
   journey.value = normalizeJourney({ ...journey.value, rewards: {
@@ -2021,6 +2134,9 @@ function applyLiveGameCredit(key, receipt, totalField) {
   if (earned > 0) markDone(key);
   if (Number(receipt.coins_earned) > 0) {
     if (earned > previousEarned) recordFanEvent('game_reward_claimed', { game_id: key, amount: Number(receipt.coins_earned), outcome: 'success' });
+    if (activeGameId.value === key && earned > previousEarned && !before.progress.unlocked) {
+      presentReward(before, Number(receipt.coins_earned));
+    }
     animateEarnedCoins(); refreshLeaderboard();
   }
 }
@@ -2029,6 +2145,7 @@ async function onGameClaim(payload) {
   if (!activeGameId.value || isSavingCoins.value) return;
   const key = activeGameId.value;
   const scope = walletScope();
+  const before = rewardSnapshot();
   const launchRound = activeGameRoundId.value;
   const isCurrentClaim = () => !isDisposed && scope === walletScope() && key === activeGameId.value && launchRound === activeGameRoundId.value;
   const roundId = payload?.roundId || activeGameRoundId.value;
@@ -2058,8 +2175,11 @@ async function onGameClaim(payload) {
       celebrationName.value = games[key].title;
       voteBonusCoins.value = earned;
       openSheet('vote-result');
-      animateEarnedCoins();
+      presentReward(before, earned);
+      if (rewardCue.value?.animate) animateEarnedCoins();
     }
+  } else if (!before.progress.unlocked) {
+    presentReward(before, earned);
   }
 }
 // I tentativi Memory Flash sono gratuiti: il saldo cambia solo sul server.
@@ -2270,7 +2390,7 @@ function openProfile() {
   nicknameDraft.value = fanNickname.value.trim();
   isNicknameEditorOpen.value = false;
   nicknameError.value = '';
-  nicknameSuccess.value = '';
+  dismiss();
   const profileLoading = loadFanProfile();
   const walletLoading = openSheet('profile');
   return Promise.allSettled([profileLoading, walletLoading]);
@@ -2293,11 +2413,11 @@ async function openLotteryTicket() {
   ticket.focus({ preventScroll: true });
 }
 function toggleNicknameEditor() {
+  dismiss();
   isNicknameEditorOpen.value = !isNicknameEditorOpen.value;
   if (isNicknameEditorOpen.value) recordFanEvent('profile_edit_started', { section: 'profile' });
   if (!isNicknameEditorOpen.value) {
     nicknameError.value = '';
-    nicknameSuccess.value = '';
   }
 }
 function validateNickname(raw) {
@@ -2311,19 +2431,21 @@ function validateNickname(raw) {
 async function submitNickname() {
   if (isSavingNickname.value) return;
   nicknameError.value = '';
-  nicknameSuccess.value = '';
+  dismiss();
   const check = validateNickname(nicknameDraft.value);
   if (!check.valid) {
     nicknameError.value = check.message;
+    fieldMotion.shake(nicknameInput.value);
     recordFanEvent('profile_update_failed', { reason: 'validation' });
     return;
   }
   if (check.nickname === fanNickname.value.trim()) {
-    nicknameSuccess.value = 'Nessuna modifica da salvare.';
+    notify('Nessuna modifica da salvare.');
     return;
   }
   isSavingNickname.value = true;
   const scope = walletScope();
+  const panel = sheetRevision;
   const request = ++analyticsNicknameRevision;
   const isCurrent = () => !isDisposed && scope === walletScope() && request === analyticsNicknameRevision;
   try {
@@ -2336,7 +2458,13 @@ async function submitNickname() {
     }
     fanNickname.value = String(response.data?.user?.nickname || check.nickname).trim();
     nicknameDraft.value = fanNickname.value;
-    nicknameSuccess.value = response.data?.message || 'Nickname aggiornato';
+    if (panel === sheetRevision && activeSheet.value === 'profile') {
+      notify(response.data?.message || 'Nickname aggiornato', 'success');
+      const editing = nicknameInput.value?.closest('#profile-nickname-editor');
+      if (editing?.contains(document.activeElement)) nextTick(() => {
+        if (panel === sheetRevision && activeSheet.value === 'profile') nicknameToggle.value?.focus({ preventScroll: true });
+      });
+    }
     isNicknameEditorOpen.value = false;
     recordFanEvent('profile_updated', { outcome: 'success' });
     refreshLeaderboard();
@@ -2409,6 +2537,10 @@ async function redeem(reward) {
     return;
   }
   const scope = walletScope();
+  const previous = collection.value.items.some(item => item.key === reward.key &&
+    (item.kind === 'frame' || Number(item.event_id) === props.eventId));
+  const panel = sheetRevision;
+  const epoch = motionEpoch;
   recordFanEvent('redemption_started', { item_key: reward.key, amount: reward.cost });
   let profileRequired = false;
   walletRequestRevision += 1;
@@ -2426,9 +2558,17 @@ async function redeem(reward) {
     if (!response.ok || !applyWallet(response.data)) { walletError.value = response.message || 'Acquisto non confermato. Riprova: gli oggetti già ottenuti non vengono addebitati due volte.'; recordFanEvent('redemption_failed', { item_key: reward.key, reason: analyticsFailureReason(response) }); return; }
     walletError.value = '';
     if (response.data.purchased !== false) recordFanEvent('redemption_completed', { item_key: reward.key, amount: reward.cost });
-    shopMessage.value = response.data.purchased === false ? 'Questo oggetto è già nella tua collezione.' : `${reward.title} aggiunta alla tua collezione!`;
     const obtained = collection.value.items.find((item) => item.key === reward.key && (item.kind === 'frame' || Number(item.event_id) === props.eventId));
-    if (obtained && ['spend', 'collectible'].includes(activeSheet.value)) showCollectible(obtained, { reveal: response.data.purchased !== false });
+    if (!obtained) {
+      walletError.value = 'Oggetto non ancora visibile. Aggiorna la collezione per verificarlo.';
+      return;
+    }
+    const acquired = !previous && response.data.purchased !== false;
+    shopMessage.value = acquired ? `${reward.title} aggiunta alla tua collezione!` : 'Questo oggetto è già nella tua collezione.';
+    if (panel === sheetRevision && ['spend', 'collectible'].includes(activeSheet.value)) {
+      // The wallet endpoint can also return an existing item on an idempotent retry.
+      showCollectible(obtained, { reveal: acquired && epoch === motionEpoch });
+    }
     refreshLeaderboard();
   } catch (error) {
     if (!isDisposed && scope === walletScope()) { walletError.value = 'Acquisto non confermato. Controlla la connessione e riprova.'; recordFanEvent('redemption_failed', { item_key: reward.key, reason: 'network' }); }
@@ -2443,13 +2583,21 @@ async function equipCollectionItem(key) {
   if (shopBusy.value || isLoadingWallet.value || !props.eventId) return;
   const scope = walletScope();
   walletRequestRevision += 1;
+  const panel = sheetRevision;
+  dismiss();
   equipping.value = true;
   walletError.value = '';
   try {
     const response = await equipFanItem(props.eventId, key);
     if (isDisposed || scope !== walletScope()) return;
     if (!response.ok || !applyWallet(response.data)) { walletError.value = response.message || 'Impossibile aggiornare la cornice. Riprova.'; recordFanEvent('frame_equip_failed', { item_key: 'club_frame', reason: analyticsFailureReason(response) }); }
-    else { recordFanEvent('frame_equipped', { item_key: 'club_frame', outcome: key ? 'selected' : 'back' }); refreshLeaderboard(); }
+    else {
+      recordFanEvent('frame_equipped', { item_key: 'club_frame', outcome: key ? 'selected' : 'back' });
+      if (panel === sheetRevision && ['profile', 'collectible'].includes(activeSheet.value) && equippedFrame.value === key) {
+        notify(key ? 'Cornice indossata' : 'Cornice rimossa', 'success');
+      }
+      refreshLeaderboard();
+    }
   } catch (error) {
     if (!isDisposed && scope === walletScope()) { walletError.value = 'Impossibile aggiornare la cornice. Riprova.'; recordFanEvent('frame_equip_failed', { item_key: 'club_frame', reason: 'network' }); }
   } finally {
@@ -2466,14 +2614,24 @@ function startCoinsStream() {
     const url = slug ? `${base}${base.includes('?') ? '&' : '?'}organization_slug=${encodeURIComponent(slug)}` : base;
     coinsStream = new EventSource(url);
     coinsStream.onmessage = () => refreshLeaderboard();
-    coinsStream.onerror = () => {
-      /* il browser ritenta da solo */
+    // EventSource owns its existing retry policy. This is presentation only.
+    const stream = coinsStream;
+    stream.onerror = () => {
+      if (stream !== coinsStream) return;
+      if (activeSheet.value === 'leaderboard') dismiss();
+      streamInterrupted.value = true;
+    };
+    stream.onopen = () => {
+      if (stream !== coinsStream) return;
+      if (streamInterrupted.value && activeSheet.value === 'leaderboard') notify('Connessione ripristinata');
+      streamInterrupted.value = false;
     };
   } catch (error) {
     coinsStream = null;
   }
 }
 function stopCoinsStream() {
+  streamInterrupted.value = false;
   if (coinsStream) {
     coinsStream.close();
     coinsStream = null;
@@ -2483,6 +2641,10 @@ function stopCoinsStream() {
 /* ---------- Esc per chiudere ---------- */
 function onKeydown(e) {
   if (e.key !== 'Escape') return;
+  if (activeSheet.value === 'collectible' && collectibleOrigin.value === 'profile') {
+    closeCollectible();
+    return;
+  }
   if (activeGameId.value) {
     closeGame();
     return;
@@ -2651,6 +2813,8 @@ async function startBootstrap() {
   assetController = new AbortController();
   const { signal } = assetController;
   if (loadedEventId !== walletScope()) {
+    resetRewardCue();
+    returnMemoryId.value = null;
     loadedEventId = walletScope();
     sponsorCatalog.value = [];
     sponsorError.value = false;
@@ -2841,6 +3005,10 @@ function recordGamePageExit(event) {
 }
 
 onMounted(() => {
+  motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  motionPreference?.addEventListener?.('change', interruptRewards);
+  window.document?.addEventListener('visibilitychange', interruptRewards);
+  window.addEventListener('pagehide', interruptRewards);
   window.addEventListener('keydown', onKeydown);
   window.addEventListener('pagehide', recordGamePageExit);
   window.addEventListener('online', refreshMissingSections);
@@ -2860,6 +3028,9 @@ onBeforeUnmount(() => {
   leaderboardRequestRevision += 1;
   bootstrapRevision += 1;
   assetController?.abort();
+  motionPreference?.removeEventListener?.('change', interruptRewards);
+  window.document?.removeEventListener('visibilitychange', interruptRewards);
+  window.removeEventListener('pagehide', interruptRewards);
   window.removeEventListener('keydown', onKeydown);
   window.removeEventListener('pagehide', recordGamePageExit);
   window.removeEventListener('online', refreshMissingSections);
@@ -3389,8 +3560,6 @@ watch(
 }
 
 /* Progressione del badge */
-.journey-bar { width: 100%; height: 8px; border-radius: 99px; background: var(--red-soft); margin-top: 10px; overflow: hidden; }
-.journey-bar > span { display: block; height: 100%; background: var(--red); border-radius: inherit; transition: width 0.4s ease; }
 .journey-next { color: var(--red-text); background: transparent; border: 0; padding: 6px 0; font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; }
 .mvp-card > .journey-next { min-height: 44px; margin-top: 4px; font-size: .8125rem; text-align: left; }
 .journey-badge { border-color: var(--gold); }
@@ -3422,8 +3591,9 @@ watch(
 .vote-result > p { margin: 0; font-size: 13px; }
 .vote-result-status { min-height: 34px; display: flex; align-items: center; justify-content: center; width: 100%; }
 .vote-result-status > p { margin: 0; font-size: 11px; line-height: 1.4; color: var(--muted); }
-.vote-result-bonus { position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; overflow: hidden; width: 100%; padding: 8px; border: 1px solid #eac56f; border-radius: 13px; background: linear-gradient(110deg, #fff8e4, #ffe8ac); color: #74440c; box-shadow: 0 3px 0 #d5a84026; animation: mvp-reward-pop 550ms cubic-bezier(.16, 1, .3, 1) both; }
-.vote-result-bonus::after { content: ''; position: absolute; z-index: -1; inset: -50%; background: linear-gradient(110deg, transparent 42%, #ffffffb3 50%, transparent 58%); pointer-events: none; animation: mvp-invite-shine 850ms ease 150ms both; }
+.vote-result-bonus { position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; overflow: hidden; width: 100%; padding: 8px; border: 1px solid #eac56f; border-radius: 13px; background: linear-gradient(110deg, #fff8e4, #ffe8ac); color: #74440c; box-shadow: 0 3px 0 #d5a84026; }
+.vote-result-bonus.has-reward-motion { animation: mvp-reward-pop 550ms cubic-bezier(.16, 1, .3, 1) both; }
+.vote-result-bonus.has-reward-motion::after { content: ''; position: absolute; z-index: -1; inset: -50%; background: linear-gradient(110deg, transparent 42%, #ffffffb3 50%, transparent 58%); pointer-events: none; animation: mvp-invite-shine 850ms ease 150ms both; }
 .vote-reward-amount { display: flex; align-items: center; justify-content: center; gap: 6px; flex: none; font-family: 'Fraunces', serif; font-size: 30px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
 .vote-reward-amount .coin { width: 20px; height: 20px; box-shadow: inset 0 -2px 3px #0003, 0 0 0 2px #ffffff80; }
 .vote-reward-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; text-align: center; }
@@ -3440,7 +3610,6 @@ watch(
 @keyframes mvp-reward-pop { 0% { opacity: 0; transform: translateY(9px) scale(.78); } 65% { opacity: 1; transform: translateY(-2px) scale(1.035); } 100% { opacity: 1; transform: none; } }
 .final-mvp-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px 10px; width: 100%; padding: 6px 4px 12px; }
 .final-mvp-cards > .fan-player-card { width: min(112px, calc((100% - 20px) / 3)); flex: none; }
-.vote-result-goal { width: 100%; padding: 11px 12px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); font-size: 12px; text-align: left; }
 .vote-profile-prompt { width: 100%; border: 1px solid var(--red-line); border-radius: 15px; padding: 10px 12px; background: linear-gradient(120deg, var(--card), var(--red-soft)); text-align: left; }
 .vote-profile-eyebrow { display: block; color: var(--red-text); font-size: 8px; font-weight: 850; letter-spacing: .1em; }
 .vote-profile-prompt h3 { margin: 4px 0 8px; color: var(--ink); font: 750 16px/1.25 'Fraunces', serif; }
@@ -3474,25 +3643,10 @@ watch(
   .vote-profile-prompt li > span { font-size: 12px; line-height: 1.1; }
   .vote-result-secondary > .journey-next { min-height: 28px; font-size: 10px; }
 }
-.vote-goal-heading { display: flex; align-items: center; gap: 9px; }
-.vote-goal-medal { display: grid; place-items: center; flex: none; width: 31px; height: 35px; border-radius: 10px; background: var(--gold-soft); color: var(--gold-deep); font-size: 20px; }
-.vote-goal-heading > span:nth-child(2) { flex: 1; min-width: 0; }
-.vote-goal-heading b, .vote-goal-heading small { display: block; }
-.vote-goal-heading > span small { margin-bottom: 3px; color: var(--muted); font-size: 8px; font-weight: 750; letter-spacing: .08em; }
-.vote-goal-heading b { font-size: 11px; line-height: 1.4; }
-.vote-goal-heading > strong { flex: none; color: var(--red-text); font-size: 21px; font-weight: 900; font-variant-numeric: tabular-nums; }
-.vote-goal-heading > strong small { display: inline; margin-left: 1px; color: var(--muted); font-size: 11px; font-weight: 600; }
-.vote-result-goal .journey-bar { height: 9px; }
-.vote-result-goal .journey-bar > span { background: linear-gradient(90deg, var(--red), var(--gold)); }
-.vote-result-goal .journey-bar > span.is-rewarded { animation: mvp-goal-fill 800ms cubic-bezier(.16, 1, .3, 1) both; }
-.vote-result-goal.is-unlocked { border-color: var(--gold); background: linear-gradient(115deg, var(--card), var(--gold-soft)); }
-.vote-result-goal.is-unlocked .vote-goal-medal { animation: mvp-medal-pop 600ms cubic-bezier(.16, 1, .3, 1) both; }
-@keyframes mvp-goal-fill { from { width: var(--goal-from, 0%); } }
-@keyframes mvp-medal-pop { 0% { transform: scale(.6) rotate(-20deg); } 65% { transform: scale(1.18) rotate(8deg); } 100% { transform: none; } }
 .game-credit-error { padding: 10px 14px; margin: 0; color: var(--red-text); background: var(--card); font-size: 13px; font-weight: 700; }
 .coin-flight-layer { position: fixed; inset: 0; z-index: 140; pointer-events: none; }
 .coin-flight { position: absolute; animation: coin-fly 0.8s cubic-bezier(.35, .05, .65, 1) both; }
-.wallet-pulse { animation: wallet-pop 0.45s cubic-bezier(.16, 1, .3, 1) 0.55s both; }
+.wallet-pulse { animation: wallet-pop 350ms var(--fan-out) 700ms both; }
 @keyframes coin-fly {
   0% { opacity: 0; transform: translate(0, 0) scale(.45) rotateY(0); }
   18% { opacity: 1; }
@@ -3879,11 +4033,29 @@ watch(
   box-shadow: none;
 }
 .leaderboard-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
-.leaderboard-periods { display: flex; gap: 6px; padding: 4px; border-radius: 12px; background: var(--red-soft); }
+.leaderboard-periods { position: relative; isolation: isolate; display: flex; gap: 6px; padding: 4px; border-radius: 12px; background: var(--red-soft); }
 .leaderboard-periods button { flex: 1; padding: 10px 8px; border: 0; border-radius: 9px; background: transparent; color: inherit; font: inherit; font-weight: 800; cursor: pointer; }
-.leaderboard-periods button.active { background: var(--red); color: #fff; }
+.leaderboard-periods::before {
+  content: ''; pointer-events: none; position: absolute; z-index: -1;
+  inset: 4px auto 4px 4px; width: calc(50% - 7px); border-radius: 9px; background: var(--red);
+}
+.leaderboard-periods.is-event::before { transform: translateX(calc(100% + 6px)); }
+.leaderboard-periods button.active { color: var(--on-primary, #fff); }
+.leaderboard-list { overflow-anchor: none; }
+.leaderboard-list .row-pts { display: inline-block; font-variant-numeric: tabular-nums; }
+.leaderboard-self { position: relative; isolation: isolate; }
+.rank-accent { pointer-events: none; position: absolute; inset: 0; border-radius: inherit; background: var(--gold); opacity: 0; z-index: -1; }
+@media (prefers-reduced-motion: no-preference) {
+  .leaderboard-periods::before { transition: transform var(--fan-state) var(--fan-out); }
+  .leaderboard-periods button { transition: color var(--fan-state); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .leaderboard-periods::before, .leaderboard-periods button { transition: none; }
+}
 .leaderboard-periods button:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
-.leaderboard-period-description { margin: 10px 0 14px; }
+.rank-status { display: grid; align-items: center; min-height: 46px; }
+.rank-status > * { grid-area: 1 / 1; margin: 0; }
+.rank-status > .fan-notice ~ p { visibility: hidden; }
 .leaderboard-row { cursor: default; }
 .leaderboard-row:active { transform: none; box-shadow: var(--shadow); }
 .leaderboard-self { background: var(--red-soft); }
@@ -3995,22 +4167,48 @@ watch(
 .shop-buy .coin { width: 13px; height: 13px; }
 .shop-buy:disabled { opacity: .5; cursor: default; }
 .shop-message { border-radius: 12px; padding: 11px; background: var(--gold-soft); color: var(--ink); font-size: 12px; line-height: 1.5; }
-.collectible-sheet { max-height: 94dvh; }
+.collectible-sheet { max-height: min(94dvh, calc(100dvh - env(safe-area-inset-top))); }
+.collectible-heading { min-width: 0; overflow-wrap: anywhere; --seal-delay: 740ms; }
+.collectible-heading .sheet-sub { display: flex; align-items: center; gap: 7px; min-height: 24px; }
+.collectible-art { position: relative; width: 100%; }
+.is-frame .collectible-art { display: grid; width: 210px; height: 210px; border-radius: 50%; }
+.collectible-art .fan-foil { z-index: 8; clip-path: polygon(7% 0,93% 0,100% 5%,100% 95%,93% 100%,7% 100%,0 95%,0 5%); }
+.is-frame .fan-foil { clip-path: none; }
+.collectible-stage :deep(.fan-avatar-frame),
+.collectible-stage :deep(.fan-avatar-glint::after),
+.collectible-stage :deep(.match-card-sheen::after) { animation: none; }
+.inline-achievement { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
+.inline-achievement :deep(.reward-seal) { width: 20px; height: 20px; border-radius: 6px; }
+.vote-result-avatar :deep(.reward-seal) { width: 44px; height: 44px; }
+@media (prefers-reduced-motion: no-preference) {
+  .collectible-stage.is-celebrating::before {
+    content: ''; position: absolute; inset: -8px; z-index: -1; pointer-events: none;
+    border-radius: 24px; background: radial-gradient(ellipse, var(--gold-soft), var(--red-soft) 56%, transparent 76%);
+    animation: collectible-light 160ms var(--fan-out) both;
+  }
+  .collectible-stage.is-celebrating .collectible-art {
+    animation: collectible-arrival 560ms var(--fan-out) 120ms both;
+  }
+  .collectible-heading.is-celebrating .sheet-title { animation: collectible-title var(--fan-spatial) var(--fan-out) 650ms both; }
+  @keyframes collectible-light { from { opacity: 0; transform: scale(.9); } }
+  @keyframes collectible-arrival {
+    from { opacity: .16; transform: perspective(860px) translateY(12px) scale(.91) rotateY(-12deg) rotateZ(-3deg); }
+    68% { opacity: 1; transform: perspective(860px) translateY(-2px) scale(1.015) rotateY(2deg) rotateZ(.5deg); }
+    to { transform: perspective(860px) translateY(0) scale(1) rotateY(0) rotateZ(0); }
+  }
+  @keyframes collectible-title { from { opacity: .5; transform: translateY(4px); } }
+}
 .collectible-body { align-items: stretch; padding: 4px 4px 12px; }
-.collectible-stage { position: relative; display: flex; flex-direction: column; align-items: center; width: min(100%,290px); margin: 10px auto 8px; isolation: isolate; }
+.collectible-stage { flex: none; position: relative; display: flex; flex-direction: column; align-items: center; width: min(100%,290px); margin: 10px auto 8px; isolation: isolate; }
 .collectible-stage.is-frame { min-height: 270px; justify-content: center; border-radius: 28px; background: radial-gradient(ellipse at 50% 40%,var(--red-soft),transparent 65%); }
-.collectible-stage.is-new { animation: collectible-reveal .7s cubic-bezier(.18,.75,.22,1) both; }
-.collectible-stage.is-new::after { content: ''; position: absolute; z-index: 10; inset: 0; border-radius: 14px; background: linear-gradient(110deg,transparent 30%,#ffffffa6 48%,transparent 64%); pointer-events: none; animation: collectible-glint .7s ease-out both; }
 .collectible-fan-name { max-width: 100%; margin-top: 12px; font-size: 22px; font-weight: 900; overflow-wrap: anywhere; text-align: center; }
 .collectible-club-name { margin-top: 4px; color: var(--muted); font-size: 11px; }
 .collectible-description { margin: 7px 0 12px; color: var(--muted); font-size: 11px; line-height: 1.5; text-align: center; }
 .shop-artwork:focus-visible { outline: 3px solid var(--red-text); outline-offset: 4px; }
 .leaderboard-row { gap: 8px; }
 .leaderboard-row .row-copy b { font-size: 12px; }
-@keyframes collectible-reveal { 0% { opacity: 0; transform: translateY(20px) scale(.88) rotate(-4deg); } 65% { opacity: 1; transform: translateY(-3px) scale(1.015) rotate(1deg); } 100% { opacity: 1; transform: none; } }
-@keyframes collectible-glint { 0% { opacity: 0; transform: translateX(-60%); } 25% { opacity: .5; } 100% { opacity: 0; transform: translateX(60%); } }
 @media (max-width: 350px) { .shop-gallery { gap: 8px; } .shop-item { padding: 7px; } .shop-item-copy > b { font-size: 12px; } .shop-artwork.frame { min-height: 190px; } .shop-wear-preview { padding: 2px; gap: 2px; } .shop-wear-preview b { font-size: 8px; } }
-@media (prefers-reduced-motion: reduce) { .collectible-stage.is-new, .collectible-stage.is-new::after { animation: none; } .collectible-stage.is-new::after { display: none; } .shop-artwork.match_card > :deep(.fan-match-card) { transition: none; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .shop-artwork.match_card > :deep(.fan-match-card) { transition: none; transform: none; } }
 .earn-collection-link:focus-visible, .shop-buy:focus-visible { outline: 3px solid var(--red-text); outline-offset: 3px; }
 
 /* Profilo */
@@ -4167,14 +4365,12 @@ watch(
 
 @media (prefers-reduced-motion: reduce) {
   .is-mvp-result .vote-result-copy > h2,
-  .vote-result-bonus,
-  .vote-result-goal .journey-bar > span.is-rewarded,
-  .vote-result-goal.is-unlocked .vote-goal-medal { animation: none; }
+  .vote-result-bonus.has-reward-motion { animation: none; }
   .mvp-vote-invite::after,
-  .vote-result-bonus::after { display: none; }
+  .vote-result-bonus.has-reward-motion::after { display: none; }
   .coin-flight { display: none; }
   .wallet-pulse { animation: none; }
-  .journey-bar > span { transition: none; }
+
   .home-slot-enter-from, .home-slot-leave-to { opacity: 1; transform: none; }
   .sheet,
   .overlay,

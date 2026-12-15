@@ -1,5 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useFanMotion, useFanNotice } from '../fanLiveMotion';
+import FanNotice from '../components/FanNotice.vue';
 import { chatEmojis, chatErrorCode, chatErrorText, chatReasons, chatRequestId, chatTime, connectMatchChat, matchChatRequest } from './matchChatApi';
 
 const props = defineProps({ slug: String, eventId: Number, eventLabel: String, enabled: Boolean });
@@ -18,7 +20,17 @@ const loadingOlder = ref(false);
 const archived = ref(false);
 const unread = ref(0);
 const error = ref('');
-const notice = ref('');
+const { feedback, notify, dismiss } = useFanNotice();
+const motion = useFanMotion();
+const sent = ref(false);
+const sendLabel = computed(() => sending.value ? 'Invio…' : sent.value && !draft.value ? 'Inviato' : 'Invia');
+const sendState = ref(null);
+watch(sendLabel, () => motion.swap(sendState.value), { flush: 'post' });
+let hadConnection = false;
+let lastEntrance = -Infinity;
+let scrollPending = false;
+let connection = 0;
+const archivedIds = new Set();
 const reportId = ref(null);
 const reason = ref('abuse');
 const reporting = ref(false);
@@ -41,28 +53,44 @@ function nearBottom() {
   const el = scroller.value;
   return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 72;
 }
+function reading() {
+  const selection = window.getSelection?.();
+  return replyTo.value || reportId.value || (selection && !selection.isCollapsed && scroller.value?.contains(selection.anchorNode));
+}
 function scrollBottom() {
+  if (scrollPending) return;
+  scrollPending = true;
   nextTick(() => {
-    if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight;
+    scrollPending = false;
+    if (!lifetime.signal.aborted && scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight;
     unread.value = 0;
   });
 }
+function reactionCount(message, emoji) {
+  return message.reactions?.find(item => item.emoji === emoji)?.count || 0;
+}
+// Only HTTP confirms ownership. The stream carries public absolute totals,
+// including our own echo, so a delayed HTTP response must not add to them.
 function reactionsFor(message, reaction, personal) {
   const existing = message.reactions?.find(item => item.emoji === reaction.emoji);
   const count = personal ? existing?.count || 0 : reaction.count;
   const mine = personal ? Boolean(reaction.mine) : Boolean(existing?.mine);
+  if ((existing?.count || 0) === count && Boolean(existing?.mine) === mine) return message.reactions;
   const other = (message.reactions || []).filter(item => item.emoji !== reaction.emoji);
   return count || mine ? [...other, { emoji: reaction.emoji, count, mine }] : other;
 }
-function applyUpdate(update) {
+function applyUpdate(update, live = false) {
   if (update.type === 'message') {
     const incoming = update.message;
     if (messages.value.some(message => message.id === incoming.id)) return;
     if (archived.value) {
+      if (archivedIds.has(incoming.id)) return;
+      if (archivedIds.size >= maxMessages) archivedIds.delete(archivedIds.values().next().value);
+      archivedIds.add(incoming.id);
       unread.value++;
       return;
     }
-    const follow = nearBottom();
+    const follow = nearBottom() && !reading();
     messages.value.push({ ...incoming, mine: ownMessages.has(incoming.id) });
     if (messages.value.length > maxMessages) {
       const el = scroller.value;
@@ -73,8 +101,21 @@ function applyUpdate(update) {
       before.value = messages.value[0].id;
       if (anchor) nextTick(() => { if (anchor.isConnected) el.scrollTop = anchor.offsetTop - offset; });
     }
-    if (follow) scrollBottom();
-    else unread.value++;
+    if (follow) {
+      scrollBottom();
+      if (live) {
+        const now = performance.now();
+        if (now - lastEntrance >= 180 && motion.allowed()) {
+          const revision = connection;
+          nextTick(() => {
+            const node = scroller.value?.lastElementChild;
+            if (revision !== connection || node?.dataset.message !== String(incoming.id)) return;
+            motion.play(node, [{ opacity: .2, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], 160);
+          });
+        }
+        lastEntrance = now;
+      }
+    } else unread.value++;
   } else if (update.type === 'removed') {
     messages.value = messages.value.filter(message => message.id !== update.message_id);
     if (reportId.value === update.message_id) reportId.value = null;
@@ -89,6 +130,7 @@ function handleError(err) {
   if (lifetime.signal.aborted) return;
   if (chatErrorCode(err) === 'chat_disabled') disable();
   if (chatErrorCode(err) === 'chat_verification_required') canWrite.value = false;
+  dismiss();
   error.value = chatErrorText(err);
 }
 
@@ -108,13 +150,21 @@ function disable() {
   canWrite.value = false;
   reportId.value = null;
   replyTo.value = null;
-  notice.value = '';
+  motion.cancel();
+  dismiss();
+  connection++;
+  hadConnection = false;
+  sent.value = false;
+  archivedIds.clear();
   messages.value = [];
   before.value = 0;
   unread.value = 0;
 }
 
-async function syncHistory() {
+async function syncHistory(resume = false) {
+  const reconnect = resume === true && hadConnection;
+  const revision = ++connection;
+  motion.cancel();
   resetRequests();
   const pending = { controller: new AbortController(), updates: [] };
   syncing = pending;
@@ -125,16 +175,31 @@ async function syncHistory() {
     if (syncing !== pending) return;
     syncing = null;
     if (pending.overflow) {
-      syncHistory();
+      syncHistory(resume);
       return;
     }
+    // Reconcile against fresh history, never resurrect moderated messages.
+    const el = scroller.value;
+    const keep = reconnect && el && (!nearBottom() || reading() || archived.value);
+    const top = el?.scrollTop;
+    const anchor = keep && Array.from(el.querySelectorAll('[data-message]'))
+      .find(node => node.offsetTop + node.offsetHeight > top);
+    const offset = anchor && anchor.offsetTop - top;
     messages.value = data.messages;
+    archivedIds.clear();
     before.value = data.next_before;
     canWrite.value = data.can_write;
     archived.value = false;
     state.value = 'live';
     for (const update of pending.updates) applyUpdate(update);
-    scrollBottom();
+    if (reconnect) notify('Connessione ripristinata');
+    hadConnection = true;
+    if (keep) {
+      await nextTick();
+      if (connection === revision && scroller.value === el) {
+        el.scrollTop = anchor?.isConnected ? anchor.offsetTop - offset : top;
+      }
+    } else scrollBottom();
   } catch (err) {
     if (syncing !== pending) return;
     syncing = null;
@@ -154,16 +219,19 @@ function startStream() {
   stopStream = connectMatchChat(props.slug, props.eventId, {
     onUpdate(update) {
       if (update.type === 'status') {
-        if (update.enabled) syncHistory();
+        if (update.enabled) syncHistory(true);
         else disable();
         return;
       }
       if (syncing) queue(syncing, update);
       if (olderRequest) queue(olderRequest, update);
-      if (state.value === 'live') applyUpdate(update);
+      if (state.value === 'live') applyUpdate(update, true);
     },
     onDisconnect() {
       resetRequests();
+      connection++;
+      motion.cancel();
+      dismiss();
       state.value = 'reconnecting';
     },
   });
@@ -214,7 +282,8 @@ async function send() {
   retryDraft = { text, id, replyId };
   sending.value = true;
   error.value = '';
-  notice.value = '';
+  sent.value = false;
+  dismiss();
   try {
     const response = await request({ method: 'post', path: '/messages', data: { text, request_id: id, ...(replyId ? { reply_to_id: replyId } : {}) } });
     if (lifetime.signal.aborted) return;
@@ -223,7 +292,10 @@ async function send() {
     ownMessages.add(messageId);
     const message = messages.value.find(item => item.id === messageId);
     if (message) message.mine = true;
-    if (draft.value.trim() === text) draft.value = '';
+    if (draft.value.trim() === text) {
+      draft.value = '';
+      sent.value = true;
+    }
     if (replyTo.value?.id === replyId) replyTo.value = null;
     retryDraft = null;
     if (response.changed) emit('track', 'match_chat_message_sent');
@@ -245,19 +317,31 @@ function replyAuthor(id) {
   return messages.value.find(message => message.id === id)?.nickname || 'un messaggio precedente';
 }
 
-async function react(message, emoji) {
+async function react(message, emoji, button) {
   if (state.value !== 'live' || reacting.value) return;
   if (!canWrite.value) { emit('verify'); return; }
   const active = !message.reactions?.find(item => item.emoji === emoji)?.mine;
+  const revision = connection;
   reacting.value = `${message.id}:${emoji}`;
   error.value = '';
   try {
     const response = await request({ method: 'put', path: `/messages/${message.id}/reaction`, data: { emoji, active } });
-    const current = messages.value.find(item => item.id === message.id);
-    if (current) current.reactions = reactionsFor(current, { ...response.reaction, mine: active }, true);
+    if (lifetime.signal.aborted) return;
     if (response.changed && active) emit('track', 'match_chat_reaction_added');
+    const current = messages.value.find(item => item.id === message.id);
+    if (!current || revision !== connection || state.value !== 'live') return;
+    current.reactions = reactionsFor(current, { ...response.reaction, mine: active }, true);
+    if (!response.changed || !button?.isConnected) return;
+    motion.play(button.querySelector('.chat-emoji'), active ? [
+      { transform: 'scale(.88)' }, { transform: 'scale(1.24) rotate(-5deg)' }, { transform: 'scale(1)' },
+    ] : [
+      { opacity: .55, transform: 'scale(.84)' }, { opacity: 1, transform: 'scale(1)' },
+    ], active ? 270 : 160);
+    motion.play(button.querySelector('.chat-count'), [
+      { transform: 'translateY(2px)', opacity: .45 }, { transform: 'none', opacity: 1 },
+    ], 180);
   } catch (err) {
-    handleError(err);
+    if (revision === connection) handleError(err);
   } finally {
     reacting.value = '';
   }
@@ -275,9 +359,10 @@ async function report() {
   error.value = '';
   try {
     const response = await request({ method: 'post', path: `/messages/${id}/report`, data: { reason: reason.value } });
+    if (lifetime.signal.aborted) return;
     reported.value = [...reported.value.slice(-99), id];
     reportId.value = null;
-    notice.value = 'Segnalazione ricevuta.';
+    notify('Segnalazione ricevuta.', 'success');
     if (response.changed) emit('track', 'match_chat_message_reported');
   } catch (err) {
     handleError(err);
@@ -289,7 +374,7 @@ async function report() {
 function updateViewport() {
   const viewport = window.visualViewport;
   if (!viewport || !dialog.value) return;
-  const follow = nearBottom() && !archived.value;
+  const follow = nearBottom() && !archived.value && !reading();
   dialog.value.style.setProperty('--chat-viewport', `${viewport.height}px`);
   dialog.value.style.setProperty('--chat-bottom', `${Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)}px`);
   if (follow) scrollBottom();
@@ -305,6 +390,7 @@ onMounted(() => {
   else disable();
 });
 onBeforeUnmount(() => {
+  connection++;
   stopStream?.();
   resetRequests();
   lifetime.abort();
@@ -336,7 +422,9 @@ onBeforeUnmount(() => {
         <p v-else-if="!messages.length && state === 'live'" class="chat-empty">La tribuna è ancora in silenzio. Rompi il ghiaccio!</p>
         <p v-else-if="!messages.length && state !== 'error'" class="chat-empty">Connessione alla chat…</p>
 
-        <article v-for="message in messages" :key="message.id" data-message class="chat-message"
+        <article v-for="message in messages" :key="message.id" :data-message="message.id" class="chat-message"
+          v-memo="[message, message.mine, message.reactions, state, sending, Boolean(reacting), reported.includes(message.id),
+            reportId === message.id, reportId === message.id && reason, reporting, message.reply_to_id && replyAuthor(message.reply_to_id)]"
           :class="{ 'chat-mine': message.mine, 'chat-official': message.type === 'official' }">
           <span class="chat-avatar" aria-hidden="true">{{ Array.from(message.nickname)[0]?.toLocaleUpperCase() }}</span>
           <div class="chat-bubble">
@@ -349,11 +437,13 @@ onBeforeUnmount(() => {
             <p v-if="message.reply_to_id" class="chat-reply-reference">In risposta a {{ replyAuthor(message.reply_to_id) }}</p>
             <p>{{ message.text }}</p>
             <div class="chat-reactions">
-              <button v-for="emoji in chatEmojis" :key="emoji" type="button"
-                :aria-label="`Reazione ${emoji}, ${message.reactions?.find(item => item.emoji === emoji)?.count || 0}`"
+              <button v-for="emoji in chatEmojis" :key="emoji" type="button" class="chat-react"
+                :aria-label="`Reazione ${emoji}, ${reactionCount(message, emoji)}`"
                 :aria-pressed="Boolean(message.reactions?.find(item => item.emoji === emoji)?.mine)"
-                :disabled="state !== 'live' || Boolean(reacting)" @click="react(message, emoji)">
-                {{ emoji }}<span v-if="message.reactions?.find(item => item.emoji === emoji)?.count">{{ message.reactions.find(item => item.emoji === emoji).count }}</span>
+                :disabled="state !== 'live'" :aria-disabled="state !== 'live' || Boolean(reacting)"
+                @click="react(message, emoji, $event.currentTarget)">
+                <span class="chat-emoji">{{ emoji }}</span>
+                <span v-if="reactionCount(message, emoji)" class="chat-count">{{ reactionCount(message, emoji) }}</span>
               </button>
               <button v-if="message.type === 'fan' && !message.mine" type="button" class="chat-flag"
                 :disabled="state !== 'live' || sending" @click="beginReply(message)">Rispondi</button>
@@ -375,7 +465,7 @@ onBeforeUnmount(() => {
         </button>
         <p v-if="state === 'reconnecting'" role="status">Connessione interrotta. Riconnessione in corso…</p>
         <p v-if="error" role="alert">{{ error }}</p>
-        <p v-if="notice" role="status">{{ notice }}</p>
+        <FanNotice :notice="feedback" @dismiss="dismiss" />
         <button v-if="state === 'error'" type="button" @click="syncHistory">Ricarica i messaggi</button>
         <button v-else-if="state === 'live' && !canWrite" type="button" class="chat-verify" @click="emit('verify')">Accedi o crea un profilo verificato per partecipare</button>
         <div v-if="canWrite && replyTo" class="chat-reply-draft">
@@ -383,9 +473,9 @@ onBeforeUnmount(() => {
           <button type="button" :disabled="sending" @click="replyTo = null">Annulla risposta</button>
         </div>
         <form v-if="canWrite && state !== 'error'" class="chat-composer" @submit.prevent="send">
-          <input ref="composer" v-model="draft" type="text" aria-label="Scrivi un messaggio" aria-describedby="match-chat-count"
+          <input ref="composer" v-model="draft" @input="sent = false" type="text" aria-label="Scrivi un messaggio" aria-describedby="match-chat-count"
             placeholder="Scrivi alla tribuna…" maxlength="360" enterkeyhint="send" autocomplete="off" />
-          <button type="submit" :disabled="sending || state !== 'live' || !draft.trim() || length > 180">{{ sending ? 'Invio…' : 'Invia' }}</button>
+          <button type="submit" :disabled="sending || state !== 'live' || !draft.trim() || length > 180"><span ref="sendState" class="chat-send-state" role="status">{{ sendLabel }}</span></button>
           <small id="match-chat-count" :class="{ 'chat-over-limit': length > 180 }">{{ length }}/180</small>
         </form>
       </footer>
@@ -437,7 +527,14 @@ onBeforeUnmount(() => {
 .chat-reactions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
 .chat-reactions button { min-height: 36px; min-width: 34px; color: var(--muted); border-radius: 10px; border: 1px solid transparent; padding: 0 3px; background: transparent; }
 .chat-reactions button[aria-pressed=true] { border-color: var(--red-text); background: var(--red-soft); color: var(--red-text); }
-.chat-reactions button span { font-size: .7rem; margin-left: 2px; }
+.chat-react { display: inline-flex; align-items: center; justify-content: flex-start; gap: 2px; width: 46px; }
+.chat-emoji, .chat-count { display: inline-block; }
+.chat-count { font-size: .7rem; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-react { transition: background-color var(--fan-fast), border-color var(--fan-fast), color var(--fan-fast); }
+  .chat-emoji { transition: transform var(--fan-press) var(--fan-out); }
+  .chat-react[aria-disabled=false]:active .chat-emoji { transform: scale(.9); }
+}
 .chat-reactions .chat-flag { font-size: .72rem; text-decoration: underline; padding-inline: 4px; }
 .chat-report { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0; font-size: .75rem; }
 .chat-report select, .chat-report button, .chat-footer button, .chat-older { min-height: 42px; border: 1px solid var(--line); border-radius: 10px; padding: 5px 9px; color: var(--ink); background: var(--card); font-weight: 700; }
@@ -449,12 +546,17 @@ onBeforeUnmount(() => {
 .chat-reply-draft { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; color: var(--muted); font-size: .8rem; }
 .chat-reply-draft span { min-width: 0; overflow-wrap: anywhere; }
 .chat-composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+.chat-send-state { display: inline-block; }
 .chat-composer input { width: 100%; min-height: 44px; border: 1px solid var(--line); border-radius: 12px; padding: 0 10px; font-size: 16px; color: var(--ink); background: var(--card); }
-.chat-composer button { background: var(--red); color: var(--on-primary); min-width: 60px; }
+.chat-composer button { background: var(--red); color: var(--on-primary); min-width: 76px; }
 .chat-composer small { color: var(--muted); text-align: right; }
 .chat-composer .chat-over-limit { color: var(--red-text); font-weight: 800; }
 @media (max-width: 640px) {
   .chat-dialog { inset: auto 0 var(--chat-bottom, 0); margin: 0; width: 100%; max-width: 100%; height: min(88dvh, var(--chat-viewport, 100dvh)); border-radius: 20px 20px 0 0; }
 }
-@media (prefers-reduced-motion: reduce) { .chat-dialog[open] { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .chat-dialog[open] { animation: none; }
+  /* Explicitly stop running transitions when the preference changes mid-tap. */
+  .chat-react, .chat-emoji { transition: none; }
+}
 </style>

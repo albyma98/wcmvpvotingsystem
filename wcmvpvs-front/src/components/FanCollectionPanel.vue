@@ -7,7 +7,7 @@
         <strong class="pass-nickname">{{ displayNickname }}</strong>
         <span class="pass-club-name">{{ clubName || 'La tua squadra' }}</span>
       </div>
-      <img v-if="clubLogoUrl" class="pass-club-logo" :src="clubLogoUrl" :alt="clubName || 'Logo della società'" loading="lazy" />
+      <img v-if="clubLogoUrl && clubLogoUrl !== failedClubLogo" @error="failedClubLogo = clubLogoUrl" class="pass-club-logo" :src="clubLogoUrl" :alt="clubName || 'Logo della società'" loading="lazy" />
       <div class="pass-stats"><span><b>{{ loading || !collection ? '—' : matchesFollowed }}</b> partite seguite</span><span><b>{{ loading || !collection ? '—' : badges.length }}</b> badge</span><slot name="identity-action" /></div>
     </article>
 
@@ -21,21 +21,29 @@
         <summary class="collection-section-head"><span>I tuoi badge</span><span class="collection-count">{{ badges.length }}</span><span class="collection-chevron" aria-hidden="true">⌄</span></summary>
         <ul class="badge-list">
           <li v-for="badge in badges" :key="`${badge.key}:${badge.event_id}`" class="earned-badge">
-            <span class="badge-medal" aria-hidden="true"><svg viewBox="0 0 32 36" fill="none"><path d="m8 3 8 12L24 3M11 3l5 8 5-8" stroke="currentColor" stroke-width="3"/><circle cx="16" cy="23" r="10" stroke="currentColor" stroke-width="2"/><path d="m16 17 1.7 3.5 3.8.6-2.8 2.7.6 3.8-3.3-1.8-3.3 1.8.6-3.8-2.8-2.7 3.8-.6Z" fill="currentColor"/></svg></span>
+            <FanRewardSeal medal />
             <span class="collection-copy"><strong>{{ badge.title || 'Badge della partita' }}</strong><span>{{ matchLabel(badge) }}</span><small v-if="formatDate(badge.event_date)">{{ formatDate(badge.event_date) }}</small></span>
           </li>
         </ul>
       </details>
 
-      <details v-if="memories.length" class="collection-section">
-        <summary class="collection-section-head"><span>Ricordi delle partite</span><span class="collection-count">{{ memories.length }}</span><span class="collection-chevron" aria-hidden="true">⌄</span></summary>
-        <ul class="memory-grid">
-          <li v-for="memory in memories" :key="`${memory.key}:${memory.event_id}`" class="match-memory">
-            <button type="button" class="memory-open" :disabled="busy" :aria-label="`Apri il ricordo ${matchLabel(memory)}`" @click="inspectMemory(memory)"><FanMatchCard :memory="memory" :club-name="clubName" :club-logo-url="clubLogoUrl" :sport="sport" compact /></button>
-            <span class="memory-hint">Tocca per ingrandire <span aria-hidden="true">↗</span></span>
+      <section v-if="memories.length" class="collection-section memory-deck" :class="{ 'is-expanded': expanded }">
+        <button type="button" class="collection-section-head deck-toggle" :disabled="busy"
+          :aria-expanded="expanded" aria-controls="fan-match-memories" @click="toggleMemories">
+          <span>Ricordi delle partite<small>{{ expanded ? 'Richiudi' : 'Esplora la collezione' }}</small></span>
+          <span class="collection-count">{{ memories.length }}</span>
+          <span class="collection-chevron" aria-hidden="true">⌄</span>
+        </button>
+        <ul id="fan-match-memories" ref="grid" class="memory-grid" :inert="!expanded" :aria-hidden="!expanded">
+          <li v-for="memory in visibleMemories" :key="`${memory.key}:${memory.event_id}`" class="match-memory">
+            <button type="button" class="memory-open" :data-memory-event="memory.event_id" :disabled="!expanded || busy"
+              :aria-label="`Apri il ricordo ${matchLabel(memory)} ${formatDate(memory.event_date)}`" @click="inspectMemory(memory)">
+              <FanMatchCard :memory="memory" :club-name="clubName" :club-logo-url="clubLogoUrl" :sport="sport" compact />
+            </button>
+            <span v-if="expanded" class="memory-hint">Tocca per ingrandire <span aria-hidden="true">↗</span></span>
           </li>
         </ul>
-      </details>
+      </section>
 
       <details v-if="frames.length" class="collection-section">
         <summary class="collection-section-head"><span>Le tue cornici</span><span class="collection-count">{{ frames.length }}</span><span class="collection-chevron" aria-hidden="true">⌄</span></summary>
@@ -55,7 +63,8 @@
 </template>
 
 <script setup>
-import { computed } from 'vue';
+import { computed, ref, nextTick, onMounted, onBeforeUnmount, watch } from 'vue';
+import FanRewardSeal from './FanRewardSeal.vue';
 import FanAvatar from './FanAvatar.vue';
 import FanMatchCard from './FanMatchCard.vue';
 
@@ -64,6 +73,8 @@ const props = defineProps({
   clubName: { type: String, default: '' },
   clubLogoUrl: { type: String, default: '' },
   sport: { type: String, default: '' },
+  initiallyExpanded: Boolean,
+  active: { type: Boolean, default: true },
   registered: { type: Boolean, default: false },
   collection: { type: Object, default: null },
   loading: { type: Boolean, default: false },
@@ -71,6 +82,7 @@ const props = defineProps({
   error: { type: String, default: '' },
 });
 const emit = defineEmits(['equip', 'open-shop', 'inspect']);
+const failedClubLogo = ref('');
 const displayNickname = computed(() => String(props.nickname || '').trim() || 'Tifoso');
 const initials = computed(() => displayNickname.value.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => Array.from(part)[0]).join('').toUpperCase());
 const items = computed(() => Array.isArray(props.collection?.items) ? props.collection.items.filter((item) => item && typeof item === 'object') : []);
@@ -80,6 +92,52 @@ const memories = computed(() => items.value.filter((item) => item.kind === 'matc
 const equippedFrame = computed(() => props.collection?.equipped_frame === 'club_frame' && frames.value.some((frame) => frame.key === 'club_frame') ? 'club_frame' : '');
 const matchesFollowed = computed(() => Number.isInteger(props.collection?.matches_followed) && props.collection.matches_followed >= 0 ? props.collection.matches_followed : 0);
 const hasCollection = computed(() => badges.value.length > 0 || items.value.length > 0);
+
+const previewLimit = 3;
+const expanded = ref(Boolean(props.initiallyExpanded));
+const visibleMemories = computed(() => expanded.value ? memories.value : memories.value.slice(0, previewLimit));
+const grid = ref(null);
+const flights = new Set();
+let motion;
+function stopSpread() {
+  for (const animation of flights) animation.cancel();
+  flights.clear();
+}
+onMounted(() => {
+  motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  motion?.addEventListener?.('change', stopSpread);
+  document.addEventListener('visibilitychange', stopSpread);
+});
+onBeforeUnmount(() => {
+  stopSpread();
+  motion?.removeEventListener?.('change', stopSpread);
+  document.removeEventListener('visibilitychange', stopSpread);
+});
+watch([memories, () => props.active], stopSpread);
+
+async function toggleMemories() {
+  if (props.loading || props.busy || !memories.value.length) return;
+  stopSpread();
+  const animate = motion && !motion.matches && !document.hidden;
+  // Measure only the persistent preview cards. The final grid is usable immediately.
+  const cards = animate ? Array.from(grid.value.children).slice(0, previewLimit) : [];
+  const before = cards.map(card => card.getBoundingClientRect());
+  expanded.value = !expanded.value;
+  if (!cards.length) return;
+  await nextTick();
+  if (!props.active || !grid.value || motion.matches || document.hidden) return;
+  const after = cards.map(card => card.getBoundingClientRect());
+  cards.forEach((card, i) => {
+    const a = before[i], b = after[i];
+    if (!card.animate || !card.isConnected || !a.width || !b.width) return;
+    const animation = card.animate([
+      { transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width})` },
+      { transform: 'none' },
+    ], { duration: 420 + i * 32, easing: 'cubic-bezier(.2,.75,.2,1)' });
+    flights.add(animation);
+    animation.onfinish = animation.oncancel = () => flights.delete(animation);
+  });
+}
 
 function inspectMemory(memory) {
   if (props.loading || props.busy || !memories.value.includes(memory)) return;
@@ -128,16 +186,32 @@ function formatDate(value) {
 .collection-section[open] > ul { padding: 0 10px 10px; }
 .badge-list, .frame-list, .memory-grid { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
 .earned-badge, .owned-frame { display: flex; align-items: center; gap: 10px; min-width: 0; border-radius: 10px; padding: 9px; background: var(--bg, #fff7f2); }
-.badge-medal { display: grid; place-items: center; width: 32px; height: 36px; flex: none; border-radius: 9px; background: #fff0c7; color: #a86f10; }
-.badge-medal svg { width: 22px; height: 27px; }
 .collection-copy { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
 .collection-copy strong { color: var(--ink, #23161a); font-size: 11px; font-weight: 850; line-height: 1.35; overflow-wrap: anywhere; }
 .collection-copy > span { color: var(--muted, #8c7a80); font-size: 10px; line-height: 1.45; overflow-wrap: anywhere; }
 .collection-copy small { color: var(--muted, #8c7a80); font-size: 9px; }
-.memory-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
-.match-memory { min-width: 0; }
+.memory-deck { position: relative; isolation: isolate; }
+.deck-toggle { width: 100%; border: 0; border-radius: inherit; background: transparent; text-align: left; }
+.deck-toggle small { display: block; font-size: 10px; font-weight: 600; color: var(--red-text); margin-top: 3px; }
+.is-expanded .collection-chevron { transform: rotate(180deg); }
+.memory-deck:not(.is-expanded) .deck-toggle::after { content: ''; position: absolute; inset: 0; z-index: 4; border-radius: inherit; }
+.memory-deck:not(.is-expanded) { background: radial-gradient(ellipse at 50% 100%, var(--red-soft), transparent 75%), var(--card); }
+.memory-deck:not(.is-expanded) .memory-grid { grid-template-columns: 1fr; justify-items: center; padding: 2px 0 25px; }
+.memory-deck:not(.is-expanded) .match-memory {
+  grid-area: 1 / 1; position: relative; width: min(36%, 112px);
+}
+/* Keep the top card hittable while the two cards behind it cross the grid. */
+.match-memory:first-child { z-index: 2; }
+.match-memory:nth-child(2) { z-index: 1; }
+.memory-deck:not(.is-expanded) .match-memory:nth-child(2) { left: -16%; top: 8px; --tilt: -11deg; }
+.memory-deck:not(.is-expanded) .match-memory:nth-child(3) { left: 16%; top: 8px; --tilt: 11deg; }
+.memory-deck:not(.is-expanded) .match-memory:first-child:nth-last-child(2) { left: 9%; --tilt: 6deg; }
+.memory-deck:not(.is-expanded) .match-memory:nth-child(2):last-child { left: -9%; }
+.memory-deck:not(.is-expanded) .memory-open { opacity: 1; transform: rotate(var(--tilt, 0deg)); box-shadow: 0 7px 13px #14162d2b; }
+.match-memory { min-width: 0; transform-origin: 0 0; }
+.memory-grid { padding: 0 10px 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
 .memory-open { display: block; width: 100%; border: 0; padding: 0; border-radius: 10px; background: transparent; color: inherit; cursor: pointer; transition: transform .2s ease; }
-.memory-open:active { transform: scale(.98); }
+.memory-open:enabled:active { transform: scale(.98); }
 .memory-hint { display: flex; justify-content: space-between; margin-top: 9px; padding: 0 3px; color: var(--muted); font-size: 9px; }
 .memory-eyebrow { color: var(--muted, #8c7a80); font-size: 6px; font-weight: 850; letter-spacing: .08em; }
 .memory-mark { display: grid; place-items: center; width: 48px; height: 48px; margin: 5px 0; color: var(--red-text, #bd1523); }

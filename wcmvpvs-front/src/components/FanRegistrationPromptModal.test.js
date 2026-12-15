@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setupSfc, testVue, testWindow } from '../../test/sfcSetup.js';
+import * as liveMotion from '../fanLiveMotion.js';
 import * as theme from '../organizationTheme.js';
 import * as registration from '../fanRegistration.js';
 import { readFileSync } from 'node:fs';
@@ -17,7 +18,7 @@ function fixture(t, overrides = {}) {
     ...overrides,
   };
   const setup = setupSfc(new URL('./FanRegistrationPromptModal.vue', import.meta.url), {
-    vue: testVue, '../api': api, '../organizationTheme': theme,
+    vue: testVue, '../fanLiveMotion': liveMotion, '../api': api, '../organizationTheme': theme,
     '../fanRegistration': registration,
     '../legal/fan-privacy.md?raw': readFileSync(new URL('../legal/fan-privacy.md', import.meta.url), 'utf8'),
     '../legal/fan-terms.md?raw': readFileSync(new URL('../legal/fan-terms.md', import.meta.url), 'utf8'),
@@ -283,4 +284,70 @@ test('late OTP responses cannot emit analytics for a different society', async (
   resolveOtp({ ok: true });
   await request;
   assert.equal(events.length, count);
+});
+
+test('community motion leaves native checkbox selection and revocation entirely to the form', async t => {
+  const { state, props, calls } = fixture(t);
+  const plays = [];
+  state.motion.play = (...args) => plays.push(args);
+  const target = { type: 'checkbox', checked: true };
+  state.checkboxMotion({ target });
+  assert.equal(plays.length, 0);
+  props.communityMotion = true;
+  for (const checked of [true, false]) {
+    target.checked = checked;
+    state.form.acceptedTerms = checked;
+    state.checkboxMotion({ target });
+    assert.equal(state.form.acceptedTerms, checked);
+    assert.equal(target.checked, checked);
+  }
+  assert.deepEqual(plays.map(p => p[2]), [160, 160]);
+  assert.equal(calls.starts.length, 0);
+});
+
+test('only an invalid code shakes, network failures leave an actionable error and success still requires verification', async t => {
+  let response = { ok: false, code: 'INVALID_OTP' }, shakes = 0;
+  const { state, props, calls } = fixture(t, { verifyPhoneAuth: async () => response });
+  props.communityMotion = true;
+  state.motion.shake = () => shakes++;
+  state.startLogin();
+  state.form.phone = '3330000000';
+  await flush();
+  await state.sendOtp();
+  await flush();
+  assert.equal(state.stage.value, 'otp');
+  await state.sendOtp(true);
+  assert.equal(calls.resends.length, 0);
+  state.resendSeconds.value = 0;
+  await state.sendOtp(true);
+  assert.equal(calls.resends.length, 1);
+  state.otpCode.value = '000000';
+  await state.verifyOtpAndSubmit();
+  assert.equal(shakes, 1);
+  assert.ok(state.errorMessage.value);
+  response = { ok: false, code: 'NETWORK' };
+  await state.verifyOtpAndSubmit();
+  assert.equal(shakes, 1);
+  assert.ok(state.errorMessage.value);
+  response = { ok: true };
+  await state.verifyOtpAndSubmit();
+  assert.equal(state.stage.value, 'success');
+  assert.equal(state.errorMessage.value, '');
+});
+
+test('closing registration while verifying a nickname cannot trigger a late icon or shake', async t => {
+  let resolve;
+  const { state, props } = fixture(t, { checkFanNickname: () => new Promise(done => { resolve = done; }) });
+  props.communityMotion = true;
+  state.startForm();
+  state.form.nickname = 'Fan21';
+  await flush();
+  const pending = state.checkNickname();
+  props.modelValue = false;
+  await flush();
+  state.motion.shake = state.motion.swap = () => assert.fail('obsolete effect');
+  resolve({ ok: true, data: { available: false } });
+  await pending;
+  await flush();
+  assert.equal(state.canContinueNickname.value, false);
 });

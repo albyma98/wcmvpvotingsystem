@@ -1,11 +1,11 @@
 <template>
   <span class="fan-match-card" :class="{ 'is-compact': compact }" role="img" :aria-label="accessibleLabel">
-    <img class="match-card-art" :src="matchCardArtwork" alt="" aria-hidden="true" loading="lazy" decoding="async" />
+    <img v-if="failedArtwork !== matchCardArtwork" @error="failedArtwork = matchCardArtwork" class="match-card-art" :src="matchCardArtwork" alt="" aria-hidden="true" loading="lazy" decoding="async" />
     <span class="match-card-shade" aria-hidden="true"></span>
     <span class="match-card-club-light" aria-hidden="true"></span>
     <span class="match-card-heading">
       <span class="match-card-edition">LA TUA PARTITA</span>
-      <span class="match-card-logo-plaque" aria-hidden="true"><img v-if="safeClubLogoUrl" :src="safeClubLogoUrl" alt="" loading="lazy" decoding="async" /><span v-else>{{ clubInitials }}</span></span>
+      <span class="match-card-logo-plaque" aria-hidden="true"><img v-if="safeClubLogoUrl && failedLogo !== safeClubLogoUrl" @error="failedLogo = safeClubLogoUrl" :src="safeClubLogoUrl" alt="" loading="lazy" decoding="async" /><span v-else>{{ clubInitials }}</span></span>
     </span>
     <span class="match-card-copy">
       <span class="match-card-caption">RICORDO DAL PALAZZETTO</span>
@@ -18,7 +18,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import basketballCardArtwork from '../assets/fan-collectibles/match-card.webp';
 import volleyballCardArtwork from '../assets/fan-collectibles/match-card-volleyball.webp';
 
@@ -31,6 +31,8 @@ const props = defineProps({
 });
 
 function cleanText(value) { return typeof value === 'string' ? value.trim() : ''; }
+const failedLogo = ref('');
+const failedArtwork = ref('');
 const isVolleyball = computed(() => cleanText(props.sport).toLocaleLowerCase('it-IT') === 'pallavolo');
 const matchCardArtwork = computed(() => isVolleyball.value ? volleyballCardArtwork : basketballCardArtwork);
 const safeMemory = computed(() => props.memory && typeof props.memory === 'object' && !Array.isArray(props.memory) ? props.memory : {});

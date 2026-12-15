@@ -1,5 +1,5 @@
 /* Only the matchday home owns these primitives. Child components inherit the tokens. */
-.cento-root {
+.cento-root, .fan-auth.fan-community {
   --fan-press: 100ms;
   --fan-fast: 150ms;
   --fan-state: 200ms;
@@ -47,5 +47,28 @@
   }
   @keyframes fan-content-in {
     from { opacity: 0; transform: translateY(4px); }
+  }
+}
+
+/* One pass over a clipped, non-interactive surface. */
+@media (prefers-reduced-motion: no-preference) {
+  .cento-root .fan-foil {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    border-radius: inherit;
+  }
+  .cento-root .fan-foil::after {
+    content: '';
+    position: absolute;
+    inset: -20% -55%;
+    background: linear-gradient(117deg, transparent 38%, #98d9ff22 43%, #fff8 49%, #fff4ca44 52%, transparent 62%);
+    animation: fan-foil-pass var(--fan-reward) var(--fan-ease) var(--foil-delay, 450ms) both;
+  }
+  @keyframes fan-foil-pass {
+    from { opacity: 0; transform: translateX(-58%); }
+    35%, 60% { opacity: .8; }
+    to { opacity: 0; transform: translateX(58%); }
   }
 }

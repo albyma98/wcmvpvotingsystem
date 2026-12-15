@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setupSfc, testVue } from '../../test/sfcSetup.js';
 
 function panel(t, collection = null, overrides = {}) {
-  const setup = setupSfc(new URL('./FanCollectionPanel.vue', import.meta.url), { vue: testVue, './FanAvatar.vue': {}, './FanMatchCard.vue': {} }, {
+  const setup = setupSfc(new URL('./FanCollectionPanel.vue', import.meta.url), { vue: testVue, './FanAvatar.vue': {}, './FanMatchCard.vue': {}, './FanRewardSeal.vue': {} }, {
     nickname: 'Luca Bianchi', clubName: 'Basket Club', clubLogoUrl: '', registered: true,
     collection, loading: false, busy: false, error: '', ...overrides,
   });
@@ -72,4 +72,32 @@ test('empty profiles invent no badges, match history or player images', (t) => {
   assert.equal(setup.state.matchLabel({ club_name: 'Club storico', opponent: 'Rivals' }), 'Club storico vs Rivals');
   assert.equal(setup.state.formatDate('2026-10-16'), '16 ott 2026');
   assert.equal(setup.state.initials.value, 'T');
+});
+
+for (const count of [0, 1, 2, 5, 80]) {
+  test(`the deck preserves the order and identity of ${count} owned memories`, async t => {
+    const items = Array.from({ length: count }, (_, i) => ({
+      key: 'match_card', kind: 'match_card', event_id: 100 - i, opponent: 'Rivali '.repeat(15),
+    }));
+    const { state, events } = panel(t, { items });
+    assert.equal(state.hasCollection.value, count > 0);
+    assert.deepEqual(state.visibleMemories.value, items.slice(0, 3));
+    await state.toggleMemories();
+    assert.equal(state.expanded.value, count > 0);
+    assert.deepEqual(state.visibleMemories.value, items);
+    if (count) state.inspectMemory(state.visibleMemories.value.at(-1));
+    await state.toggleMemories();
+    assert.equal(state.expanded.value, false);
+    assert.deepEqual(state.visibleMemories.value, items.slice(0, 3));
+    assert.deepEqual(events, count ? [['inspect', items.at(-1)]] : []);
+  });
+}
+
+test('returning from a memory keeps the grid open and loading blocks further actions', async t => {
+  const { state, events } = panel(t, { items: [{ kind: 'match_card', event_id: 123 }] },
+    { initiallyExpanded: true, loading: true });
+  await state.toggleMemories();
+  state.inspectMemory(state.memories.value[0]);
+  assert.equal(state.expanded.value, true);
+  assert.deepEqual(events, []);
 });

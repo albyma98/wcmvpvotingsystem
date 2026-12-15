@@ -1,8 +1,8 @@
 <template>
   <Teleport to="body">
     <Transition name="fan-auth">
-      <div v-if="modelValue" class="fan-auth" :style="themeStyle" @click.self="handleEscape" @keydown.esc.stop.prevent="handleEscape">
-        <section ref="panelRef" class="auth-panel" role="dialog" aria-modal="true" :aria-labelledby="activeLegalDocument ? 'fan-legal-title' : 'fan-auth-title'" tabindex="-1" @keydown.tab="trapFocus">
+      <div v-if="modelValue" class="fan-auth" :class="{ 'fan-community': communityMotion }" :style="themeStyle" @click.self="handleEscape" @keydown.esc.stop.prevent="handleEscape">
+        <section ref="panelRef" class="auth-panel" role="dialog" aria-modal="true" :aria-labelledby="activeLegalDocument ? 'fan-legal-title' : 'fan-auth-title'" tabindex="-1" @keydown.tab="trapFocus" @change="checkboxMotion">
           <div class="auth-grabber" aria-hidden="true"></div>
           <header class="auth-header">
             <span class="auth-eyebrow">{{ clubName || 'Il tuo profilo tifoso' }}</span>
@@ -40,8 +40,14 @@
                 <form @submit.prevent="goStep2">
                   <label class="auth-consent"><input id="fan-auth-age-first" ref="ageInputRef" v-model="form.ageEligibilityDeclared" type="checkbox" required :disabled="loading" /><span>Dichiaro di avere almeno {{ FAN_MINIMUM_AGE }} anni.</span></label>
                   <label for="fan-auth-nickname">Il tuo nickname</label>
-                  <input id="fan-auth-nickname" ref="nicknameInputRef" v-model="form.nickname" required minlength="3" maxlength="24" autocomplete="nickname" placeholder="Inserisci il tuo nickname" :aria-invalid="nicknameStatus === 'taken' || nicknameStatus === 'invalid'" aria-describedby="fan-nickname-status" :disabled="loading || !form.ageEligibilityDeclared" />
-                  <p id="fan-nickname-status" class="auth-field-status" :class="{ ok: nicknameStatus === 'available', error: ['taken', 'invalid', 'error'].includes(nicknameStatus) }" aria-live="polite">{{ nicknameMessage }}</p>
+                  <input id="fan-auth-nickname" ref="nicknameInputRef" @blur="nicknameStatus === 'invalid' && shakeField(nicknameInputRef)" v-model="form.nickname" required minlength="3" maxlength="24" autocomplete="nickname" placeholder="Inserisci il tuo nickname" :aria-invalid="nicknameStatus === 'taken' || nicknameStatus === 'invalid'" aria-describedby="fan-nickname-status" :disabled="loading || !form.ageEligibilityDeclared" />
+                  <p id="fan-nickname-status" class="auth-field-status" :class="{ ok: nicknameStatus === 'available', error: ['taken', 'invalid', 'error'].includes(nicknameStatus) }" aria-live="polite">
+                    <span v-if="communityMotion && nicknameStatus !== 'idle'" ref="statusIcon" class="auth-status-icon" aria-hidden="true">
+                      <slot v-if="nicknameStatus === 'available'" name="confirmation">✓</slot>
+                      <template v-else>{{ nicknameStatus === 'checking' ? '…' : '!' }}</template>
+                    </span>
+                    {{ nicknameMessage }}
+                  </p>
                   <p v-if="errorMessage" class="auth-error" role="alert">{{ errorMessage }}</p>
                   <button class="auth-primary" :disabled="loading || !form.ageEligibilityDeclared || (!canContinueNickname && nicknameStatus !== 'error')">{{ loading ? 'Verifica…' : nicknameStatus === 'error' ? 'Riprova verifica' : 'Continua' }} <span aria-hidden="true">→</span></button>
                   <button type="button" class="auth-link" :disabled="loading" @click="goPrompt">Indietro</button>
@@ -76,8 +82,8 @@
                 <p class="auth-copy">Inserisci il codice di 6 cifre inviato a <strong>{{ prettyPhone }}</strong>.</p>
                 <form @submit.prevent="verifyOtpAndSubmit">
                   <label for="fan-auth-code">Codice di verifica</label>
-                  <input id="fan-auth-code" ref="otpInputRef" v-model="otpCode" class="auth-otp" required maxlength="6" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" placeholder="000000" :disabled="loading" />
-                  <p v-if="errorMessage" class="auth-error" role="alert">{{ errorMessage }}</p>
+                  <input id="fan-auth-code" ref="otpInputRef" :aria-describedby="errorMessage ? 'fan-otp-error' : undefined" v-model="otpCode" class="auth-otp" required maxlength="6" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" placeholder="000000" :disabled="loading" />
+                  <p v-if="errorMessage" id="fan-otp-error" class="auth-error" role="alert">{{ errorMessage }}</p>
                   <button class="auth-primary" :disabled="loading || !isOtpValid">{{ loading ? 'Verifica…' : authMode === 'login' ? 'Accedi al profilo' : 'Attiva il mio profilo' }} <span aria-hidden="true">→</span></button>
                   <button type="button" class="auth-secondary" :disabled="loading || resendSeconds > 0" @click="sendOtp(true)">{{ resendSeconds > 0 ? `Reinvia tra ${resendSeconds}s` : 'Reinvia codice' }}</button>
                   <p v-if="otpNotice" class="auth-note" role="status">{{ otpNotice }}</p>
@@ -86,7 +92,7 @@
               </template>
 
               <template v-else>
-                <div class="auth-success-mark" aria-hidden="true">✓</div>
+                <div class="auth-success-mark" aria-hidden="true"><slot name="confirmation">✓</slot></div>
                 <span class="auth-step-label">SEI DEI NOSTRI</span>
                 <h2 id="fan-auth-title">{{ authMode === 'login' ? 'Bentornato in curva!' : 'Il tuo profilo è attivo!' }}</h2>
                 <p class="auth-copy">{{ authMode === 'login' ? 'Il tuo club, le tue sfide e i tuoi progressi: tutto pronto.' : 'Ora hai il tuo posto in classifica. Ci vediamo in cima!' }}</p>
@@ -103,6 +109,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { useFanMotion } from '../fanLiveMotion';
 import { checkFanNickname, resendPhoneAuth, startPhoneAuth, verifyPhoneAuth } from '../api';
 import { organizationThemeStyle } from '../organizationTheme';
 import { FAN_MINIMUM_AGE, fanRegistrationAcceptance, legalTextBlocks } from '../fanRegistration';
@@ -111,6 +118,7 @@ import termsText from '../legal/fan-terms.md?raw';
 
 const props = defineProps({
   modelValue: Boolean,
+  communityMotion: Boolean,
   trigger: { type: String, default: 'after_vote' },
   earnedCoins: { type: Number, default: 0 },
   walletCoins: { type: Number, default: 0 },
@@ -123,6 +131,17 @@ const props = defineProps({
   onLogin: { type: Function, default: null },
 });
 const emit = defineEmits(['update:modelValue', 'dismissed', 'completed', 'telemetry']);
+const motion = useFanMotion();
+const statusIcon = ref(null);
+function checkboxMotion(event) {
+  if (!props.communityMotion || event.target.type !== 'checkbox') return;
+  motion.play(event.target, [
+    { transform: 'scale(.88)', opacity: .75 }, { transform: 'scale(1)', opacity: 1 },
+  ], 160);
+}
+function shakeField(element) {
+  if (props.communityMotion) motion.shake(element);
+}
 const stage = ref('prompt');
 const authMode = ref('register');
 const loading = ref(false);
@@ -144,6 +163,11 @@ const otpNotice = ref('');
 const nicknameStatus = ref('idle');
 const nicknameMessage = ref('Da 3 a 24 caratteri. Scegli il tuo nome da tifoso.');
 const checkedNickname = ref('');
+watch(nicknameStatus, status => {
+  if (!props.communityMotion || stage.value !== 'step1' || !statusIcon.value) return;
+  motion.swap(statusIcon.value);
+  if (status === 'taken') shakeField(nicknameInputRef.value);
+}, { flush: 'post' });
 const resendSeconds = ref(0);
 let nicknameTimer;
 let resendTimer;
@@ -230,7 +254,7 @@ watch(() => props.organizationSlug, () => {
   reset();
   if (props.modelValue && ['privacy', 'terms'].includes(props.documentOnly)) activeLegalDocument.value = props.documentOnly;
 });
-watch(stage, async () => { errorMessage.value = ''; await focusStage(); });
+watch(stage, async () => { motion.cancel(); errorMessage.value = ''; await focusStage(); });
 async function focusStage() {
   await nextTick();
   const target = activeLegalDocument.value ? panelRef.value : stage.value === 'step1' ? (form.ageEligibilityDeclared ? nicknameInputRef.value : ageInputRef.value) : ['step2', 'login'].includes(stage.value) ? phoneInputRef.value : stage.value === 'otp' ? otpInputRef.value : panelRef.value;
@@ -258,6 +282,7 @@ function trapFocus(event) {
   else if (!event.shiftKey && (document.activeElement === last || document.activeElement === panelRef.value)) { event.preventDefault(); first.focus(); }
 }
 function reset() {
+  motion.cancel();
   ++sessionRevision; ++nicknameRevision;
   clearTimeout(nicknameTimer); clearInterval(resendTimer);
   stage.value = 'prompt'; authMode.value = 'register'; loading.value = false;
@@ -311,7 +336,13 @@ async function sendOtp(isResend = false) {
   try {
     const response = isResend ? await resendPhoneAuth(e164Phone.value) : authMode.value === 'register' ? await startPhoneAuth(e164Phone.value, authMode.value, fanRegistrationAcceptance(form)) : await startPhoneAuth(e164Phone.value, authMode.value);
     if (revision !== sessionRevision) return;
-    if (!response.ok) { authFailure(response.code, requestStartedAt); errorMessage.value = mapOtpError(response.code); phoneAlreadyExists.value = response.code === 'PHONE_ALREADY_EXISTS'; return; }
+    if (!response.ok) {
+      authFailure(response.code, requestStartedAt);
+      errorMessage.value = mapOtpError(response.code);
+      phoneAlreadyExists.value = response.code === 'PHONE_ALREADY_EXISTS';
+      if (response.code === 'INVALID_PHONE' && !isResend) shakeField(phoneInputRef.value);
+      return;
+    }
     if (!isResend) { otpCode.value = ''; stage.value = 'otp'; } else otpNotice.value = 'Un nuovo codice è stato inviato.';
     startResendCountdown();
     authStep(isResend ? 'otp_resent' : 'otp_requested');
@@ -357,7 +388,12 @@ async function verifyOtpAndSubmit() {
     if (!phoneVerified.value) {
       const response = await verifyPhoneAuth(e164Phone.value, otpCode.value);
       if (revision !== sessionRevision) return;
-      if (!response.ok) { authFailure(response.code, requestStartedAt); errorMessage.value = mapOtpError(response.code); return; }
+      if (!response.ok) {
+        authFailure(response.code, requestStartedAt);
+        errorMessage.value = mapOtpError(response.code);
+        if (response.code === 'INVALID_OTP') shakeField(otpInputRef.value);
+        return;
+      }
       phoneVerified.value = true;
       authStep('otp_verified');
     }
@@ -409,7 +445,11 @@ input::placeholder { color: var(--muted); opacity: .7; }
 input[aria-invalid=true] { border-color: var(--red-text); }
 .auth-field-status { min-height: 34px; margin: 8px 0 12px; font-size: 11px; line-height: 1.5; color: var(--muted); }
 .auth-field-status.ok { color: var(--ink); font-weight: 750; }
-.auth-field-status.ok::before { content: '✓ '; color: var(--gold-deep); }
+.fan-community .auth-field-status { display: flex; align-items: flex-start; gap: 7px; }
+.auth-status-icon { flex: 0 0 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; background: var(--red-soft); font-weight: 850; }
+.auth-status-icon :deep(.reward-seal) { width: 18px; height: 18px; }
+.auth-success-mark :deep(.reward-seal) { width: 48px; height: 48px; }
+.fan-auth:not(.fan-community) .auth-field-status.ok::before { content: '✓ '; color: var(--gold-deep); }
 .auth-field-status.error, .auth-error { color: var(--red-text); }
 .auth-phone { display: flex; align-items: center; gap: 10px; }
 .auth-phone > span { padding: 16px 12px; border: 2px solid var(--line); border-radius: 14px; background: var(--card); font-size: 14px; font-weight: 750; }

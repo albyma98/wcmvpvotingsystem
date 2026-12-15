@@ -7,6 +7,8 @@ import * as Vue from 'vue';
 import * as VueSSR from 'vue/server-renderer';
 import * as journey from '../fanJourney.js';
 import * as brand from '../organizationTheme.js';
+import * as liveMotion from '../fanLiveMotion.js';
+import * as fanRanking from '../fanRanking.js';
 import * as loading from '../fanHomeLoading.js';
 import * as assets from '../fanHomeAssets.js';
 import * as gameArtwork from '../fanGameArtwork.js';
@@ -52,6 +54,7 @@ function renderHome({ state, props }) {
   app.component('FanStoriesEntry', { render: () => null });
   app.component('MvpPlayerCarousel', { render: () => Vue.h('div', { 'data-test': 'mvp-carousel' }) });
   app.component('FanPlayerCard', { render: () => Vue.h('span', { 'data-test': 'player-card' }) });
+  app.component('FanRewardSeal', { render: () => null });
   return VueSSR.renderToString(app);
 }
 
@@ -401,7 +404,9 @@ function fixture(overrides = {}, options = {}) {
     '../fanRegistration': registration,
     '../fanAnalytics': fanAnalytics, '../inlineFeedback': inlineFeedback,
     '../lib/posthog': { stopPostHogForNewExperience() {} },
+    '../components/FanNotice.vue': {}, '../fanLiveMotion': liveMotion, '../fanRanking': fanRanking,
     '../components/FanPlayerCard.vue': {},
+    '../components/FanRewardSeal.vue': {}, '../components/FanRewardGoal.vue': {},
     '../components/MvpPlayerCarousel.vue': {},
     '../components/FanMvpRoster.vue': {},
     '../components/FanMvpCelebration.vue': {},
@@ -2699,4 +2704,430 @@ test('pointer, focus and click share the first eligible game preparation', t => 
   state.openSheet('earn');
   assert.deepEqual(loaded, ['reaction']);
   assert.equal(state.activeGameId.value, null);
+});
+
+const shopMemory = { key: 'match_card', kind: 'match_card', cost: 15, title: 'Ricordo', owned: false };
+const ownedMemory = { ...shopMemory, owned: true, event_id: 42, opponent: 'Rivali' };
+const purchaseWallet = () => walletData({ wallet: 15, points: 50, catalog: [ownedMemory],
+  collection: { items: [ownedMemory], badges: [], equipped_frame: '' } });
+
+function rewardShop(t, purchaseFanItem, { registered = true, wallet = 30 } = {}) {
+  const setup = fixture({ purchaseFanItem, fetchFanWallet: async () => ({ ok: true, data: purchaseWallet() }) });
+  t.after(() => setup.scope.stop());
+  const { state } = setup;
+  state.resetReportTelemetry();
+  state.isRegistered.value = registered;
+  state.applyWallet(walletData({ wallet, points: 50, catalog: [shopMemory] }));
+  state.activeSheet.value = 'spend';
+  state.previewCollectible(shopMemory);
+  return setup;
+}
+
+test('a single confirmed purchase replaces the preview once, refresh and inspection never celebrate', async t => {
+  const receipt = deferred();
+  let requests = 0;
+  const { state, reportSignals, reportObservations } = rewardShop(t, () => { requests++; return receipt.promise; });
+  const buying = state.redeem(shopMemory);
+  await state.redeem(shopMemory);
+  assert.equal(state.collectibleMotion.value, false);
+  assert.equal(state.isCollectiblePreview.value, true);
+  assert.equal(state.totalCoins.value, 30);
+  receipt.resolve({ ok: true, data: purchaseWallet() });
+  await buying;
+  assert.equal(state.collectibleMotion.value, true);
+  assert.equal(state.totalCoins.value, 15);
+  assert.equal(state.participationPoints.value, 50);
+  state.closeSheets();
+  assert.equal(state.collectibleMotion.value, false);
+  await state.openSheet('profile');
+  state.inspectCollectible(ownedMemory);
+  assert.equal(state.isCollectibleNew.value, false);
+  state.closeCollectible();
+  await flush();
+  assert.equal(state.returnMemoryId.value, 42);
+  await state.redeem(state.catalog.value[0]);
+  assert.equal(requests, 1);
+  assert.equal(reportSignals.filter(s => s.name === 'redemption_completed').length, 1);
+  assert.equal(reportSignals.some(s => s.name.startsWith('sponsor_')), false);
+  assert.deepEqual(reportObservations, []);
+});
+
+for (const [reason, options, status, registration] of [
+  ['insufficient funds', { wallet: 14 }, 0, false],
+  ['guest', { registered: false }, 0, true],
+  ['expired session', {}, 401, true],
+  ['failed purchase', {}, 503, false],
+  ['missing item in receipt', {}, 200, false],
+]) {
+  test(`${reason} cannot activate a collectible reveal`, async t => {
+    let calls = 0;
+    const { state } = rewardShop(t, async () => {
+      calls++;
+      return { ok: status === 200, status, data: walletData({ wallet: 30, points: 50 }) };
+    }, options);
+    await state.redeem(shopMemory);
+    assert.equal(calls, status ? 1 : 0);
+    assert.equal(state.isRegistrationOpen.value, registration);
+    assert.equal(state.isCollectibleNew.value, false);
+    assert.equal(state.collectibleMotion.value, false);
+    assert.equal(state.totalCoins.value, options.wallet ?? 30);
+    assert.deepEqual(state.collection.value.items, []);
+    if (status === 200 || status === 503) assert.ok(state.walletError.value);
+  });
+}
+
+test('an idempotent server response opens an owned object without replaying acquisition', async t => {
+  const { state, reportSignals } = rewardShop(t, async () => ({ ok: true, data: { ...purchaseWallet(), purchased: false } }));
+  await state.redeem(shopMemory);
+  assert.equal(state.isCollectiblePreview.value, false);
+  assert.equal(state.isCollectibleNew.value, false);
+  assert.equal(state.collectibleMotion.value, false);
+  assert.ok(!reportSignals.some(e => e.name === 'redemption_completed'));
+});
+
+test('closing a preview in flight cannot reopen a sheet on purchase confirmation', async t => {
+  const response = deferred();
+  const { state } = rewardShop(t, () => response.promise);
+  const purchase = state.redeem(shopMemory);
+  state.closeSheets();
+  state.openSheet('spend');
+  response.resolve({ ok: true, data: purchaseWallet() });
+  await purchase;
+  assert.equal(state.activeSheet.value, 'spend');
+  assert.equal(state.collectibleMotion.value, false);
+  assert.equal(state.totalCoins.value, 15);
+  assert.deepEqual(state.collection.value.items, [ownedMemory]);
+});
+
+test('frame removal and equip reflect only confirmed inventory and never trigger acquisition', async t => {
+  const frame = { key: 'club_frame', kind: 'frame', event_id: 0 };
+  const inventory = equipped => walletData({ wallet: 7, points: 54, collection: { items: [frame], equipped_frame: equipped } });
+  let response;
+  const { state, scope } = fixture({ equipFanItem: () => response.promise });
+  t.after(() => scope.stop());
+  state.applyWallet(inventory(''));
+  for (const key of ['club_frame', '']) {
+    response = deferred();
+    const update = state.equipCollectionItem(key);
+    assert.notEqual(state.equippedFrame.value, key);
+    response.resolve({ ok: true, data: inventory(key) });
+    await update;
+    assert.equal(state.equippedFrame.value, key);
+    assert.equal(state.collectibleMotion.value, false);
+    assert.equal(state.totalCoins.value, 7);
+    assert.equal(state.participationPoints.value, 54);
+  }
+});
+
+test('only the confirmed crossing of the event goal unlocks a badge, once across rounds and restore', async t => {
+  const { state, scope, window, reportSignals } = fixture();
+  t.after(() => scope.stop());
+  state.resetReportTelemetry();
+  state.journey.value = journey.normalizeJourney({ rewards: { quiz: 15 } });
+  state.openGame('reaction');
+  await state.onGameClaim({ coins: 90 });
+  assert.equal(state.progress.value.earned, 25);
+  assert.deepEqual(state.rewardCue.value, { from: 60, unlock: true, animate: true });
+  await flush(); // The wallet accent is scheduled after the result sheet renders.
+  assert.equal(state.walletPulse.value, true);
+  state.closeSheets();
+  assert.equal(state.rewardCue.value, null);
+  assert.equal(state.walletPulse.value, false);
+  assert.equal(window.timers.size, 0);
+  state.openGame('reaction');
+  await state.onGameClaim({ coins: 10 });
+  assert.equal(state.progress.value.earned, 35);
+  assert.equal(state.rewardCue.value.unlock, false);
+  assert.equal(reportSignals.filter(s => s.name === 'game_reward_claimed').length, 2);
+  const restored = fixture({}, { storage: window.storage });
+  t.after(() => restored.scope.stop());
+  restored.state.loadJourney();
+  assert.equal(restored.state.progress.value.earned, 35);
+  assert.equal(restored.state.rewardCue.value, null);
+  assert.deepEqual(Object.keys(restored.state.journey.value).sort(), ['pendingVoteBonus', 'rewards']);
+});
+
+test('server ownership and restored totals prevent celebrating an old achievement', async t => {
+  for (const known of [true, false]) {
+    const { state, scope } = fixture({ claimFanJourneyReward: async () => ({ ok: true, data: {
+      wallet: 25, coins_earned: 10, reward_amount: 10, reward_total: known ? 10 : 30,
+    } }) });
+    t.after(() => scope.stop());
+    state.journey.value = journey.normalizeJourney({ rewards: { quiz: 15 } });
+    if (known) state.applyWallet(walletData({ collection: { items: [], badges: [{ key: 'tifoso_attivo', event_id: 42 }] } }));
+    state.openGame('reaction');
+    await state.onGameClaim({ coins: 10 });
+    assert.equal(state.progress.value.unlocked, true);
+    assert.equal(state.rewardCue.value.unlock, false);
+  }
+});
+
+test('a pending or failed vote bonus cannot unlock, retry is confirmed once with no sponsor signals', async t => {
+  const retry = deferred();
+  let calls = 0;
+  const { state, scope, reportSignals } = fixture({ claimFanJourneyReward: () => ++calls === 1 ? { ok: false } : retry.promise });
+  t.after(() => scope.stop());
+  state.resetReportTelemetry();
+  state.journey.value = journey.normalizeJourney({ rewards: { quiz: 15 }, pendingVoteBonus: true });
+  await state.retryVoteBonus({ inline: true });
+  assert.equal(state.rewardCue.value, null);
+  const receipt = state.retryVoteBonus({ inline: true });
+  assert.equal(state.progress.value.unlocked, false);
+  assert.equal(state.journey.value.pendingVoteBonus, true);
+  retry.resolve({ ok: true, data: { wallet: 25, coins_earned: 10, reward_amount: 10 } });
+  await receipt;
+  assert.equal(state.rewardCue.value.unlock, true);
+  assert.equal(state.journey.value.pendingVoteBonus, false);
+  await state.retryVoteBonus({ inline: true });
+  assert.equal(calls, 2);
+  assert.equal(reportSignals.filter(s => s.name === 'vote_reward_claimed').length, 1);
+  assert.equal(reportSignals.some(s => s.name.startsWith('sponsor_')), false);
+});
+
+test('motion changes clear all decorative work without changing a confirmed achievement', async t => {
+  for (const initial of [false, true]) {
+    const { state, scope, window } = fixture();
+    t.after(() => scope.stop());
+    window.matchMedia = () => ({ matches: initial });
+    state.journey.value = journey.normalizeJourney({ rewards: { quiz: 15 } });
+    state.openGame('reaction');
+    await state.onGameClaim({ coins: 10 });
+    assert.equal(state.rewardCue.value.animate, !initial);
+    window.matchMedia = () => ({ matches: !initial });
+    state.interruptRewards();
+    assert.equal(state.rewardCue.value.animate, false);
+    assert.equal(state.progress.value.unlocked, true);
+    assert.equal(state.rewardCue.value.unlock, true);
+    assert.equal(state.walletPulse.value, false);
+    assert.deepEqual(state.coinFlights.value, []);
+    assert.equal(window.timers.size, 0);
+  }
+});
+
+test('backgrounding during a purchase keeps inventory without queuing a delayed celebration', async t => {
+  const receipt = deferred();
+  const { state } = rewardShop(t, () => receipt.promise);
+  const purchase = state.redeem(shopMemory);
+  state.interruptRewards();
+  receipt.resolve({ ok: true, data: purchaseWallet() });
+  await purchase;
+  assert.equal(state.isCollectiblePreview.value, false);
+  assert.equal(state.collectibleMotion.value, false);
+  assert.equal(state.totalCoins.value, 15);
+});
+
+test('live game receipts preserve one unlock through consecutive and repeated credits', t => {
+  const { state, scope, reportSignals } = fixture();
+  t.after(() => scope.stop());
+  state.resetReportTelemetry();
+  state.openGame('basketball');
+  for (const n of [24, 25, 25, 26]) {
+    state.onBasketballCredit({ event_id: 42, wallet: n, basketball_earned: n, coins_earned: 1 });
+    assert.equal(state.rewardCue.value.unlock, n >= 25);
+    if (n >= 25) assert.equal(state.rewardCue.value.from, 96);
+  }
+  assert.equal(reportSignals.filter(s => s.name === 'game_reward_claimed').length, 3);
+  assert.equal(state.totalCoins.value, 26);
+  state.closeGame();
+  assert.equal(state.rewardCue.value, null);
+});
+
+test('a concurrent claim is ignored and a late response from a different scope has no effect', async t => {
+  for (const change of [{ eventId: 43 }, { organizationSlug: 'other' }]) {
+    const receipt = deferred();
+    let claims = 0;
+    const { state, scope, props } = fixture({ claimFanJourneyReward: () => { claims++; return receipt.promise; } });
+    t.after(() => scope.stop());
+    state.journey.value = journey.normalizeJourney({ rewards: { quiz: 15 } });
+    state.openGame('reaction');
+    const pending = state.onGameClaim({ coins: 10 });
+    await state.onGameClaim({ coins: 10 });
+    assert.equal(claims, 1);
+    Object.assign(props, change);
+    receipt.resolve({ ok: true, data: { wallet: 25, reward_amount: 10, coins_earned: 10 } });
+    await pending;
+    assert.equal(state.rewardCue.value, null);
+    assert.equal(state.totalCoins.value, 0);
+    assert.equal(state.progress.value.unlocked, false);
+  }
+});
+
+test('closing a transitioning reward sheet cancels the pending coin flight but keeps the grant', async t => {
+  const opening = deferred();
+  const { state, scope, window } = fixture();
+  t.after(() => scope.stop());
+  state.voteResultEl.value = { closest: () => ({ getAnimations: () => [
+    { transitionProperty: 'transform', finished: opening.promise },
+  ] }) };
+  state.walletEl.value = { getBoundingClientRect: () => assert.fail('an interrupted flight must not be measured') };
+  state.openGame('reaction');
+  await state.onGameClaim({ coins: 10 });
+  await flush();
+  assert.equal(state.totalCoins.value, 10);
+  assert.equal(state.walletPulse.value, false);
+  assert.deepEqual(state.coinFlights.value, []);
+  state.closeSheets();
+  opening.resolve();
+  await flush();
+  assert.equal(state.totalCoins.value, 10);
+  assert.equal(state.rewardCue.value, null);
+  assert.equal(state.walletPulse.value, false);
+  assert.deepEqual(state.coinFlights.value, []);
+  assert.equal(window.timers.size, 0);
+});
+
+test('a passive wallet update or a restored bonus with no new credit never starts a reward', async t => {
+  const { state, scope } = fixture({ claimFanJourneyReward: async () => ({ ok: true, data: {
+    wallet: 25, coins_earned: 0, reward_amount: 10,
+  } }) });
+  t.after(() => scope.stop());
+  state.journey.value = journey.normalizeJourney({ rewards: { quiz: 15 }, pendingVoteBonus: true });
+  await state.retryVoteBonus({ inline: true });
+  assert.equal(state.progress.value.unlocked, true);
+  assert.equal(state.rewardCue.value, null);
+  state.applyWallet(walletData({ wallet: 35, points: 90, collection: {
+    items: [], badges: [{ key: 'tifoso_attivo', event_id: 42 }],
+  } }));
+  assert.equal(state.rewardCue.value, null);
+  assert.equal(state.totalCoins.value, 35);
+  assert.equal(state.progress.value.earned, 25);
+});
+
+test('Escape dismisses shop purchases and returns an inspected memory to the expanded profile', async t => {
+  const { state } = rewardShop(t, async () => ({ ok: true, data: purchaseWallet() }));
+  await state.redeem(shopMemory);
+  state.onKeydown({ key: 'Escape' });
+  assert.equal(state.activeSheet.value, '');
+  assert.equal(state.collectibleMotion.value, false);
+  await state.openSheet('profile');
+  state.inspectCollectible(ownedMemory);
+  state.onKeydown({ key: 'Escape' });
+  await flush();
+  assert.equal(state.activeSheet.value, 'profile');
+  assert.equal(state.returnMemoryId.value, 42);
+});
+
+test('contextual feedback follows successful profile writes and expires on panel or event changes', async t => {
+  const { state, scope, props } = fixture({ updateFanNickname: async () => ({ ok: true }) });
+  t.after(() => scope.stop());
+  state.activeSheet.value = 'profile';
+  state.nicknameDraft.value = 'XY';
+  await state.submitNickname();
+  assert.ok(state.nicknameError.value);
+  assert.equal(state.feedback.value, null);
+  state.nicknameDraft.value = 'Fan21';
+  await state.submitNickname();
+  assert.equal(state.feedback.value.type, 'success');
+  state.closeSheets();
+  assert.equal(state.feedback.value, null);
+  state.notify('OK');
+  props.eventId = 78;
+  assert.equal(state.feedback.value, null);
+});
+
+test('a late profile confirmation cannot show over another sheet or a sponsored or reward experience', async t => {
+  const pending = deferred();
+  const { state, scope } = fixture({ updateFanNickname: () => pending.promise });
+  t.after(() => scope.stop());
+  state.activeSheet.value = 'profile';
+  state.nicknameDraft.value = 'Fan21';
+  const save = state.submitNickname();
+  state.closeSheets();
+  pending.resolve({ ok: true });
+  await save;
+  assert.equal(state.feedback.value, null);
+  state.notify('OK');
+  state.rewardCue.value = { unlock: true };
+  assert.equal(state.feedback.value, null);
+  state.notify('Info');
+  state.homeVoteFlight.value = { player: {} };
+  assert.equal(state.feedback.value, null);
+});
+
+test('the live ranking keeps server ranks on ties, updates consecutively and clears a previous tab immediately', async t => {
+  let ranking = [{ name: 'A', rank: 2, points: 10 }, { name: 'B', rank: 1, points: 10 }];
+  const { state, scope } = fixture({ apiClient: { get: async () => ({ data: { ranking } }) } });
+  t.after(() => scope.stop());
+  state.openLeaderboard();
+  await flush();
+  assert.deepEqual(state.leaderboardRows.value.map(row => row.name), ['B', 'A']);
+  ranking = [{ name: 'C', rank: 1, points: 20 }, { name: 'B', rank: 2, points: 10 }];
+  await state.refreshLeaderboard();
+  assert.deepEqual(state.rankKeys.value, ['name:C', 'name:B']);
+  const loading = state.selectLeaderboardPeriod('general');
+  assert.deepEqual(state.leaderboardRows.value, []);
+  await loading;
+  assert.equal(state.leaderboardRows.value[1].points, 10);
+});
+
+test('EventSource recovery stays local to the current leaderboard without new requests or analytics', async t => {
+  const sources = [];
+  const original = globalThis.EventSource;
+  globalThis.EventSource = class {
+    constructor() { sources.push(this); }
+    close() { this.closed = true; }
+  };
+  t.after(() => {
+    if (original) globalThis.EventSource = original;
+    else delete globalThis.EventSource;
+  });
+  const requests = [];
+  const { state, scope, reportSignals } = fixture({ apiClient: { get: async path => {
+    requests.push(path);
+    return { data: { ranking: [] } };
+  } } });
+  t.after(() => { state.stopCoinsStream(); scope.stop(); });
+  state.resetReportTelemetry();
+  state.activeSheet.value = 'leaderboard';
+  await flush();
+  const priorRequests = requests.length;
+  state.startCoinsStream();
+  const stream = sources[0];
+  const initial = reportSignals.length;
+  stream.onopen();
+  assert.equal(state.feedback.value, null);
+  stream.onerror();
+  assert.equal(state.streamInterrupted.value, true);
+  stream.onopen();
+  const recovery = state.feedback.value;
+  assert.equal(recovery.type, 'info');
+  stream.onopen();
+  assert.equal(state.feedback.value, recovery);
+  assert.equal(requests.length, priorRequests);
+  assert.equal(sources.length, 1);
+  assert.equal(reportSignals.length, initial);
+  stream.onmessage();
+  await flush();
+  assert.deepEqual(requests.slice(priorRequests), ['/events/42/coins-leaderboard']);
+  state.closeSheets();
+  state.stopCoinsStream();
+  stream.onerror();
+  stream.onopen();
+  assert.equal(stream.closed, true);
+  assert.equal(state.feedback.value, null);
+  assert.equal(state.streamInterrupted.value, false);
+});
+
+test('frame feedback requires confirmed ownership and does not duplicate reward signals', async t => {
+  const inventory = equipped => walletData({ wallet: 12, points: 43, collection: {
+    items: [{ key: 'club_frame', kind: 'frame', event_id: 0 }], equipped_frame: equipped,
+  } });
+  let response;
+  const { state, scope, reportSignals } = fixture({ equipFanItem: () => response.promise });
+  t.after(() => scope.stop());
+  state.resetReportTelemetry();
+  state.activeSheet.value = 'profile';
+  state.applyWallet(inventory(''));
+  for (const key of ['club_frame', '']) {
+    response = deferred();
+    const update = state.equipCollectionItem(key);
+    assert.equal(state.feedback.value, null);
+    response.resolve({ ok: true, data: inventory(key) });
+    await update;
+    assert.equal(state.feedback.value.message, key ? 'Cornice indossata' : 'Cornice rimossa');
+    state.dismiss();
+    assert.equal(state.rewardCue.value, null);
+  }
+  assert.equal(reportSignals.filter(s => s.name === 'frame_equipped').length, 2);
+  assert.equal(reportSignals.some(s => s.name.startsWith('sponsor') || s.name.startsWith('redemption')), false);
 });
