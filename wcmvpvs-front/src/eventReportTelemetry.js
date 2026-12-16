@@ -7,6 +7,16 @@ const MAX_QUEUE = 120;
 const BATCH_SIZE = 20;
 const HEARTBEAT_MS = 15000;
 const IDLE_MS = 60000;
+const RETRY_MS = 3000;
+const MAX_RETRY_MS = 30000;
+// After ten failures in a row the server is checked every five minutes.
+const LONG_RETRY_MS = 5 * 60000;
+const MAX_RETRY_AFTER_MS = 10 * 60000;
+const MAX_ATTEMPTS = 30;
+const MAX_CLOCK_CORRECTIONS = 2;
+const CLOCK_TOLERANCE_MS = 60000;
+const MAX_SLEEP_MS = 30 * 24 * 3600000;
+const LOSS_REASONS = ['rejected', 'clock', 'overflow', 'expired'];
 
 function randomId() {
   return globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
@@ -15,6 +25,32 @@ function randomId() {
 export function reportSource(search = '') {
   const source = new URLSearchParams(search).get('source');
   return source === 'arena' || source === 'remote' ? source : 'unknown';
+}
+
+// Statuses without a response (offline, timeout, navigation) are always temporary.
+function isTemporary(status) {
+  return !status || status < 400 || status >= 500 || [408, 425, 429].includes(status);
+}
+
+function retryAfterMs(response, now) {
+  const value = response?.headers?.get?.('retry-after') ?? response?.headers?.['retry-after'];
+  if (!value) return 0;
+  const seconds = Number(value);
+  const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - now;
+  return delay > 0 ? Math.min(MAX_RETRY_AFTER_MS, delay) : 0;
+}
+
+function shiftClock(event, offset) {
+  const shift = value => new Date(Date.parse(value) + offset).toISOString();
+  const metadata = { ...event.metadata, clock_corrected: true };
+  for (const key of ['started_at', 'ended_at']) if (metadata[key]) metadata[key] = shift(metadata[key]);
+  return { ...event, occurred_at: shift(event.occurred_at), metadata };
+}
+
+function withLosses(event, losses = {}) {
+  const metadata = { ...event.metadata };
+  for (const key of LOSS_REASONS) if (losses[key]) metadata[`dropped_${key}`] = losses[key];
+  return { ...event, metadata };
 }
 
 export function createReportSignalSender({ apiClient, resolveApiUrl, fetch: fetchRequest = globalThis.fetch?.bind(globalThis) }) {
@@ -26,15 +62,17 @@ export function createReportSignalSender({ apiClient, resolveApiUrl, fetch: fetc
         method: 'POST', credentials: 'include', keepalive: true,
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ events }),
-      }).then((response) => {
-        if (!response.ok) throw new Error(`Report delivery failed (${response.status})`);
+      }).then(async (response) => {
+        if (response.ok) return;
+        const data = await response.json?.().catch(() => undefined);
+        throw Object.assign(new Error(`Report delivery failed (${response.status})`), { response: { status: response.status, headers: response.headers, data } });
       });
     }
     return apiClient.post(path, { events }, { headers: { ...headers }, timeout: 10000 });
   };
 }
 
-export function createEventReportTelemetry({ eventId, send, identity = () => ({}), context = () => ({}), mirror = () => {}, canPersistVisits = () => false, window: win = globalThis.window, document: doc = globalThis.document, now = Date.now, id = randomId } = {}) {
+export function createEventReportTelemetry({ eventId, send, identity = () => ({}), context = () => ({}), mirror = () => {}, canPersistVisits = () => false, window: win = globalThis.window, document: doc = globalThis.document, now = Date.now, id = randomId, random = Math.random } = {}) {
   if (!Number.isInteger(eventId) || eventId <= 0 || typeof send !== 'function') {
     return { record() {}, start() {}, observeSponsor() {}, observeVisibility() {}, resetMirrorClock() {}, setMirrorConsent() {}, stop() {}, flush: async () => {} };
   }
@@ -42,6 +80,7 @@ export function createEventReportTelemetry({ eventId, send, identity = () => ({}
   const organization = String(currentContext().organization_slug || '');
   const sessionKey = `${SESSION_KEY}:${organization}:${eventId}`;
   const entry = matchdayAttribution(win?.location?.href, doc?.referrer);
+  const lossesKey = `arenaboostx:report-losses:v1:${organization}:${eventId}`;
   const visitsKey = `arenaboostx:report-visits:v1:${organization}:${eventId}`;
   let sessionId = id();
   try {
@@ -58,6 +97,15 @@ export function createEventReportTelemetry({ eventId, send, identity = () => ({}
   let started = false;
   let stopped = false;
   let failures = 0;
+  let coolingDown = false;
+  let retryAfter = 0;
+  let clockOffset = 0;
+  let lastClock = now();
+  let lastMonotonic = win?.performance?.now?.();
+  const clockJumps = [];
+  let groups = 0;
+  let sequence = 0;
+  let losses = {};
   let lastActivity = now();
   let lastTick = now();
   let wasVisible = doc?.visibilityState !== 'hidden';
@@ -80,8 +128,128 @@ export function createEventReportTelemetry({ eventId, send, identity = () => ({}
   try { measuredSponsors = new Set(JSON.parse(win?.sessionStorage?.getItem(sponsorStorageKey) || '[]').slice(0, 100)); } catch { /* optional */ }
 
   function schedule() {
-    if (!queue.length || timer || !win || (stopped && failures >= 5)) return;
-    timer = win.setTimeout(() => { timer = undefined; void flush(); }, Math.min(30000, 3000 * 2 ** failures));
+    if (stopped && failures >= 5) {
+      for (const entry of queue) if (!keepaliveInFlight.has(entry.event.id)) lose(entry, 'expired');
+      queue = queue.filter(entry => !entry.done);
+      return;
+    }
+    if (!queue.length || timer || !win) return;
+    const backoff = failures ? Math.min(failures > 10 ? LONG_RETRY_MS : MAX_RETRY_MS, RETRY_MS * 2 ** failures) * (1 + random() * .2) : RETRY_MS;
+    timer = win.setTimeout(() => { timer = undefined; void flush(); }, Math.max(retryAfter, backoff));
+  }
+
+  // New observations and visibility changes must not shorten a wait in progress.
+  function deliver() {
+    if (coolingDown) schedule(); else void flush();
+  }
+
+  function readLosses() {
+    try { losses = JSON.parse(win?.sessionStorage?.getItem(lossesKey) || 'null') || losses; } catch { /* memory only */ }
+    return losses;
+  }
+  function saveLosses(value) {
+    losses = value;
+    try { win?.sessionStorage?.setItem(lossesKey, JSON.stringify(value)); } catch { /* memory only */ }
+  }
+  // Only counters survive the page: event contents and credentials are never stored.
+  function lose(entry, reason) {
+    if (entry.done) return;
+    entry.done = true;
+    const total = { ...readLosses() };
+    for (const key of LOSS_REASONS) {
+      const count = (total[key] || 0) + (entry.losses?.[key] || 0) + (key === reason ? 1 : 0);
+      if (count) total[key] = count;
+    }
+    saveLosses(total);
+  }
+  // Counters travel on an event that was never sent, so a retry cannot lose or repeat them.
+  function attachLosses(batch) {
+    const carrier = batch.find(entry => !entry.sent);
+    const pendingLosses = readLosses();
+    if (carrier && LOSS_REASONS.some(key => pendingLosses[key])) {
+      carrier.event = withLosses(carrier.event, pendingLosses);
+      carrier.losses = pendingLosses;
+      saveLosses({});
+    }
+    for (const entry of batch) entry.sent = true;
+  }
+
+  // A forward jump is also what a sleeping device looks like. It is a clock change only
+  // when it explains the measured error, or when no sleep could last that long.
+  function isClockChange(jump, offset) {
+    return jump < 0 || jump > MAX_SLEEP_MS || Math.abs(offset + jump) < CLOCK_TOLERANCE_MS;
+  }
+  const significant = offset => Math.abs(offset) >= CLOCK_TOLERANCE_MS ? offset : 0;
+  function observeClock() {
+    const time = now();
+    const monotonic = win?.performance?.now?.();
+    const jump = Number.isFinite(monotonic - lastMonotonic) ? time - lastClock - (monotonic - lastMonotonic) : Math.min(0, time - lastClock);
+    lastClock = time;
+    lastMonotonic = monotonic;
+    if (jump > -1000 && jump < CLOCK_TOLERANCE_MS) return;
+    clockJumps.push(jump);
+    if (clockOffset && isClockChange(jump, -clockOffset)) clockOffset = significant(clockOffset - jump);
+  }
+  // The server measures the current clock: add the changes made after the observation.
+  function offsetFor(entry, offset) {
+    return significant(clockJumps.slice(entry.epoch).filter(jump => isClockChange(jump, offset)).reduce((sum, jump) => sum + jump, offset));
+  }
+  function applyClock(entry, offset) {
+    entry.offset = offset;
+    entry.event = withLosses(offset ? shiftClock(entry.original, offset) : entry.original, entry.losses);
+  }
+
+  // A definitive refusal removes only the invalid events. The others keep their IDs.
+  function refuse(batch, offsets, response) {
+    if (![400, 413, 422].includes(response.status)) {
+      for (const entry of batch) lose(entry, 'rejected');
+      return;
+    }
+    const rejected = response.data?.rejected;
+    const explained = Array.isArray(rejected) && rejected.length > 0 && rejected.every(item => Number.isInteger(item?.index) && item.index >= 0 && item.index < batch.length);
+    if (explained) {
+      const serverTime = Date.parse(response.data.server_time);
+      observeClock();
+      const measured = Number.isFinite(serverTime) ? serverTime - now() : 0;
+      // Network latency changes every measure: one shared offset keeps the intervals exact.
+      const offset = Math.abs(measured - clockOffset) < CLOCK_TOLERANCE_MS ? clockOffset : significant(measured);
+      let corrected = false;
+      for (const { index, reason } of rejected) {
+        const entry = batch[index];
+        if (entry.done || (entry.offset || 0) !== offsets[index]) continue;
+        const wanted = offsetFor(entry, offset);
+        const correctable = reason === 'clock' && Math.abs(wanted - offsets[index]) >= CLOCK_TOLERANCE_MS && (entry.corrections || 0) < MAX_CLOCK_CORRECTIONS;
+        if (!correctable) { lose(entry, reason === 'clock' ? 'clock' : 'rejected'); continue; }
+        corrected = true;
+        entry.corrections = (entry.corrections || 0) + 1;
+        applyClock(entry, wanted);
+      }
+      if (!corrected) return;
+      clockOffset = offset;
+      // Events still inside the accepted window have the same error: move them together.
+      for (const entry of [...batch, ...inFlight, ...queue]) {
+        const wanted = entry.done || entry.offset ? 0 : offsetFor(entry, offset);
+        if (wanted) applyClock(entry, wanted);
+      }
+      return;
+    }
+    // Older servers do not say which event is invalid: halve the batch until it is isolated.
+    if (batch.length === 1) { lose(batch[0], 'rejected'); return; }
+    const middle = Math.ceil(batch.length / 2);
+    const first = ++groups;
+    const second = ++groups;
+    batch.forEach((entry, index) => { entry.group = index < middle ? first : second; });
+  }
+
+  function takeBatch(source, newest = false) {
+    const edge = newest ? source.at(-1) : source[0];
+    const key = JSON.stringify(edge.credentials);
+    const matches = entry => entry.group === edge.group && JSON.stringify(entry.credentials) === key;
+    let size = 1;
+    while (size < Math.min(BATCH_SIZE, source.length) && matches(newest ? source.at(-1 - size) : source[size])) size += 1;
+    const batch = source.splice(newest ? -size : 0, size);
+    attachLosses(batch);
+    return { batch, events: batch.map(entry => entry.event), offsets: batch.map(entry => entry.offset || 0) };
   }
 
   function record(name, metadata = {}) {
@@ -102,10 +270,13 @@ export function createEventReportTelemetry({ eventId, send, identity = () => ({}
     // Capture credentials at observation time: login cannot reattribute a queued guest batch.
     let credentials = {};
     try { credentials = { ...identity() }; } catch { return event; }
-    queue.push({ event, credentials });
-    if (queue.length > MAX_QUEUE) queue.splice(0, queue.length - MAX_QUEUE);
+    observeClock();
+    const queued = { event, original: event, credentials, epoch: clockJumps.length, sequence: ++sequence };
+    if (clockOffset) applyClock(queued, clockOffset);
+    queue.push(queued);
+    if (queue.length > MAX_QUEUE) for (const dropped of queue.splice(0, queue.length - MAX_QUEUE)) lose(dropped, 'overflow');
     try { win?.sessionStorage?.setItem(sessionKey, JSON.stringify({ id: sessionId, last: now() })); } catch { /* optional */ }
-    if (queue.length >= BATCH_SIZE) void flush(); else schedule();
+    if (queue.length >= BATCH_SIZE) deliver(); else schedule();
     return event;
   }
 
@@ -171,16 +342,21 @@ export function createEventReportTelemetry({ eventId, send, identity = () => ({}
       const snapshot = [...inFlight, ...queue].filter(({ event }) => !keepaliveInFlight.has(event.id));
       const requests = [];
       while (snapshot.length) {
-        const key = JSON.stringify(snapshot[0].credentials);
-        const batch = [];
-        while (snapshot.length && batch.length < BATCH_SIZE && JSON.stringify(snapshot[0].credentials) === key) batch.push(snapshot.shift());
-        const ids = new Set(batch.map(({ event }) => event.id));
+        const { batch, events, offsets } = takeBatch(snapshot);
+        const ids = new Set(events.map(event => event.id));
         for (const eventId of ids) keepaliveInFlight.add(eventId);
-        requests.push(Promise.resolve().then(() => send(eventId, batch.map(({ event }) => event), batch[0].credentials, { keepalive: true })).then(() => {
-          queue = queue.filter(({ event }) => !ids.has(event.id));
-        }).catch(() => {
-          // Leave observations queued for the normal Axios retry path.
+        requests.push(Promise.resolve().then(() => send(eventId, events, batch[0].credentials, { keepalive: true })).then(() => {
+          for (const entry of batch) entry.done = true;
+        }).catch((error) => {
+          // After a temporary failure, observations stay queued for the normal Axios retry path.
+          if (!isTemporary(error?.response?.status)) { refuse(batch, offsets, error.response); return; }
+          const wait = retryAfterMs(error?.response, now() + clockOffset);
+          if (!wait) return;
+          retryAfter = Math.max(retryAfter, wait);
+          coolingDown = true;
+          if (timer) { win.clearTimeout(timer); timer = undefined; }
         }).finally(() => {
+          queue = queue.filter(entry => !entry.done);
           for (const eventId of ids) keepaliveInFlight.delete(eventId);
           schedule();
         }));
@@ -189,21 +365,52 @@ export function createEventReportTelemetry({ eventId, send, identity = () => ({}
     }
     if (pending) return pending;
     if (timer) { win.clearTimeout(timer); timer = undefined; }
+    coolingDown = false;
+    retryAfter = 0;
     if (!queue.length) return;
-    const key = JSON.stringify(queue[0].credentials);
-    const batch = [];
-    while (queue.length && batch.length < BATCH_SIZE && JSON.stringify(queue[0].credentials) === key) batch.push(queue.shift());
+    // After an outage, old events can look valid even with a wrong clock. The newest ones
+    // reveal the error before any part of the queue is stored.
+    const aged = Math.abs(now() - Date.parse(queue[0].original.occurred_at)) > CLOCK_TOLERANCE_MS;
+    const { batch, events, offsets } = takeBatch(queue, aged && !clockOffset);
     inFlight = batch;
-    pending = Promise.resolve().then(() => send(eventId, batch.map((entry) => entry.event), batch[0].credentials)).then(() => {
+    pending = Promise.resolve().then(() => send(eventId, events, batch[0].credentials)).then(() => {
       failures = 0;
-    }).catch(() => {
-      failures += 1;
-      queue = [...batch, ...queue].slice(0, MAX_QUEUE);
+      for (const entry of batch) entry.done = true;
+    }).catch((error) => {
+      const response = error?.response;
+      coolingDown = true;
+      // A timer created while the request was pending would cut the wait short.
+      if (timer) { win.clearTimeout(timer); timer = undefined; }
+      if (isTemporary(response?.status)) {
+        failures += 1;
+        retryAfter = Math.max(retryAfter, retryAfterMs(response, now() + clockOffset));
+        // Time spent offline does not use up the attempts.
+        if (response || win?.navigator?.onLine !== false) {
+          for (const entry of batch) {
+            entry.attempts = (entry.attempts || 0) + 1;
+            if (entry.attempts >= MAX_ATTEMPTS) lose(entry, 'expired');
+          }
+        }
+      } else {
+        failures = 0;
+        refuse(batch, offsets, response);
+      }
+      queue = [...batch, ...queue].filter(entry => !entry.done).sort((a, b) => a.sequence - b.sequence);
+      for (const entry of queue.splice(MAX_QUEUE)) lose(entry, 'overflow');
     }).finally(() => { pending = undefined; inFlight = []; schedule(); });
     return pending;
   }
 
+  function online() {
+    if (pending || retryAfter) return;
+    if (timer) { win.clearTimeout(timer); timer = undefined; }
+    failures = 0;
+    coolingDown = false;
+    schedule();
+  }
+
   function tick() {
+    observeClock();
     const time = now();
     const visible = doc?.visibilityState !== 'hidden';
     const end = Math.min(time, lastActivity + IDLE_MS);
@@ -225,7 +432,7 @@ export function createEventReportTelemetry({ eventId, send, identity = () => ({}
     updateVisibleClock();
     if (previouslyVisible !== wasVisible) record(wasVisible ? 'page_visible' : 'page_hidden', visitMetadata());
     for (const observer of sponsorObservers.values()) observer.visibility();
-    if (doc?.visibilityState === 'hidden') void flush();
+    if (doc?.visibilityState === 'hidden') deliver();
   }
   function start(metadata = {}) {
     if (started || stopped) return;
@@ -246,6 +453,7 @@ export function createEventReportTelemetry({ eventId, send, identity = () => ({}
     }
     for (const name of ['pointerdown', 'keydown', 'touchstart', 'scroll']) win?.addEventListener(name, activity, { passive: true, capture: name === 'scroll' });
     doc?.addEventListener('visibilitychange', visibility);
+    win?.addEventListener('online', online);
     win?.addEventListener('pagehide', onPageHide);
     win?.addEventListener('pageshow', onPageShow);
     heartbeat = win?.setInterval(tick, HEARTBEAT_MS);
@@ -336,6 +544,7 @@ export function createEventReportTelemetry({ eventId, send, identity = () => ({}
     stopped = true;
     for (const name of ['pointerdown', 'keydown', 'touchstart', 'scroll']) win?.removeEventListener(name, activity, name === 'scroll');
     doc?.removeEventListener('visibilitychange', visibility);
+    win?.removeEventListener('online', online);
     win?.removeEventListener('pagehide', onPageHide);
     win?.removeEventListener('pageshow', onPageShow);
     if (heartbeat) win.clearInterval(heartbeat);

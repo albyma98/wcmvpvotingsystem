@@ -229,7 +229,7 @@ func cleanReportMetadata(input map[string]interface{}) map[string]interface{} {
 	if value, ok := input["error_code"].(string); ok && reportMetadataEnums["reason"][value] {
 		out["error_code"] = value
 	}
-	for _, key := range []string{"vote_available", "games_available", "feedback_available", "feedback_measured", "registered", "has_voted", "is_concluded", "votes_closed", "is_change", "has_ticket", "success"} {
+	for _, key := range []string{"vote_available", "games_available", "feedback_available", "feedback_measured", "registered", "has_voted", "is_concluded", "votes_closed", "is_change", "has_ticket", "success", "clock_corrected"} {
 		if value, ok := input[key].(bool); ok {
 			out[key] = value
 		}
@@ -243,7 +243,7 @@ func cleanReportMetadata(input map[string]interface{}) map[string]interface{} {
 		keys string
 		max  float64
 	}{
-		{"score taps count amount coins coins_earned visit_count", 1e9},
+		{"score taps count amount coins coins_earned visit_count dropped_rejected dropped_clock dropped_overflow dropped_expired", 1e9},
 		{"duration_ms elapsed_ms latency_ms time_to_first_action_ms", 86400000},
 		{"seconds", 15}, {"active_seconds visible_seconds", 86400},
 	} {
@@ -284,6 +284,56 @@ func cleanReportMetadata(input map[string]interface{}) map[string]interface{} {
 	return out
 }
 
+type reportSignalRejection struct {
+	Index  int    `json:"index"`
+	Reason string `json:"reason"`
+}
+
+// validateReportSignal cleans one signal. A reason is a definitive refusal, while
+// an error is a temporary failure that must not make the browser discard the event.
+func (rt *_router) validateReportSignal(s *reportSignal, orgID, fanID int, now time.Time) (reason, message string, err error) {
+	const invalid = "invalid"
+	at, timeErr := time.Parse(time.RFC3339Nano, s.OccurredAt)
+	if !reportSignalNames[s.Name] || len(s.ID) == 0 || len(s.ID) > 100 || len(s.SessionID) == 0 || len(s.SessionID) > 100 || timeErr != nil {
+		return invalid, "Misurazione non valida.", nil
+	}
+	if at.After(now.Add(5*time.Minute)) || at.Before(now.Add(-30*24*time.Hour)) {
+		return "clock", "Misurazione non valida.", nil
+	}
+	s.OccurredAt = at.UTC().Format(time.RFC3339Nano)
+	s.Metadata = cleanReportMetadata(s.Metadata)
+	if s.Name == "game_started" || s.Name == "game_completed" {
+		game, _ := s.Metadata["game_id"].(string)
+		round, _ := s.Metadata["round_id"].(string)
+		if reportOperationalGame(game) == "" || strings.TrimSpace(round) == "" {
+			return invalid, "Round di gioco non valido.", nil
+		}
+	}
+	if s.Name == "sponsor_view" || s.Name == "sponsor_click" || s.Name == "sponsored_game_view" {
+		if _, exists := s.Metadata["sponsor_id"]; !exists {
+			return invalid, "Sponsor non valido.", nil
+		}
+	}
+	if s.Name == "registration_completed" && fanID == 0 {
+		return invalid, "Registrazione non verificata.", nil
+	}
+	if sponsor, ok := s.Metadata["sponsor_id"].(float64); ok {
+		var sponsorName, sponsorURL string
+		err := rt.db.SQLConn().QueryRow(`SELECT COALESCE(NULLIF(report_name,''),name),COALESCE(link_url,'') FROM sponsors WHERE id=? AND organization_id=?`, int64(sponsor), orgID).Scan(&sponsorName, &sponsorURL)
+		if errors.Is(err, sql.ErrNoRows) {
+			return invalid, "Sponsor non disponibile.", nil
+		}
+		if err != nil {
+			return "", "", err
+		}
+		if s.Name == "sponsor_click" && !strings.HasPrefix(strings.ToLower(sponsorURL), "http://") && !strings.HasPrefix(strings.ToLower(sponsorURL), "https://") {
+			return invalid, "Collegamento sponsor non valido.", nil
+		}
+		s.Metadata["name"] = sponsorName
+	}
+	return "", "", nil
+}
+
 func (rt *_router) recordReportSignals(w http.ResponseWriter, r *http.Request, ctx reqcontext.RequestContext) {
 	eventID, orgID, ok := rt.reportEventScope(w, r, ctx)
 	if !ok {
@@ -312,51 +362,36 @@ func (rt *_router) recordReportSignals(w http.ResponseWriter, r *http.Request, c
 	}
 	if token != "" {
 		// Measurement must not adopt wallets or alter a session in another club.
-		_ = rt.db.SQLConn().QueryRow(`SELECT p.id FROM fan_sessions s JOIN fan_profiles p ON p.id=s.fan_id WHERE s.token=? AND p.organization_id=? AND p.registration_pending=0`, token, orgID).Scan(&fanID)
+		err := rt.db.SQLConn().QueryRow(`SELECT p.id FROM fan_sessions s JOIN fan_profiles p ON p.id=s.fan_id WHERE s.token=? AND p.organization_id=? AND p.registration_pending=0`, token, orgID).Scan(&fanID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			reportError(w, http.StatusInternalServerError, "Impossibile verificare la sessione.")
+			return
+		}
 	}
 	deviceHash := sha256.Sum256([]byte(strconv.Itoa(orgID) + ":" + deviceID))
 	deviceKey := hex.EncodeToString(deviceHash[:])
 	now := time.Now().UTC()
+	var rejected []reportSignalRejection
+	message := ""
 	for i := range input.Events {
-		s := &input.Events[i]
-		at, err := time.Parse(time.RFC3339Nano, s.OccurredAt)
-		if !reportSignalNames[s.Name] || len(s.ID) == 0 || len(s.ID) > 100 || len(s.SessionID) == 0 || len(s.SessionID) > 100 || err != nil || at.After(now.Add(5*time.Minute)) || at.Before(now.Add(-30*24*time.Hour)) {
-			reportError(w, http.StatusBadRequest, "Misurazione non valida.")
+		reason, detail, err := rt.validateReportSignal(&input.Events[i], orgID, fanID, now)
+		if err != nil {
+			reportError(w, http.StatusInternalServerError, "Impossibile verificare le misurazioni.")
 			return
 		}
-		s.OccurredAt = at.UTC().Format(time.RFC3339Nano)
-		s.Metadata = cleanReportMetadata(s.Metadata)
-		if s.Name == "game_started" || s.Name == "game_completed" {
-			game, _ := s.Metadata["game_id"].(string)
-			round, _ := s.Metadata["round_id"].(string)
-			if reportOperationalGame(game) == "" || strings.TrimSpace(round) == "" {
-				reportError(w, 400, "Round di gioco non valido.")
-				return
+		if reason != "" {
+			rejected = append(rejected, reportSignalRejection{Index: i, Reason: reason})
+			if message == "" {
+				message = detail
 			}
 		}
-		if s.Name == "sponsor_view" || s.Name == "sponsor_click" || s.Name == "sponsored_game_view" {
-			if _, exists := s.Metadata["sponsor_id"]; !exists {
-				reportError(w, 400, "Sponsor non valido.")
-				return
-			}
-		}
-		if s.Name == "registration_completed" && fanID == 0 {
-			reportError(w, http.StatusBadRequest, "Registrazione non verificata.")
-			return
-		}
-		if sponsor, ok := s.Metadata["sponsor_id"].(float64); ok {
-			var sponsorName string
-			var sponsorURL string
-			if err := rt.db.SQLConn().QueryRow(`SELECT COALESCE(NULLIF(report_name,''),name),COALESCE(link_url,'') FROM sponsors WHERE id=? AND organization_id=?`, int64(sponsor), orgID).Scan(&sponsorName, &sponsorURL); err != nil {
-				reportError(w, http.StatusBadRequest, "Sponsor non disponibile.")
-				return
-			}
-			if s.Name == "sponsor_click" && !strings.HasPrefix(strings.ToLower(sponsorURL), "http://") && !strings.HasPrefix(strings.ToLower(sponsorURL), "https://") {
-				reportError(w, 400, "Collegamento sponsor non valido.")
-				return
-			}
-			s.Metadata["name"] = sponsorName
-		}
+	}
+	if len(rejected) > 0 {
+		// The batch stays atomic. The details let the browser resend only valid events.
+		_ = writeJSON(w, http.StatusBadRequest, map[string]interface{}{
+			"message": message, "rejected": rejected, "server_time": now.Format(time.RFC3339Nano),
+		})
+		return
 	}
 	tx, err := rt.db.SQLConn().Begin()
 	if err != nil {

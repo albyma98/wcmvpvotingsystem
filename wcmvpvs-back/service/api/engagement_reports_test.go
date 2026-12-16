@@ -442,3 +442,55 @@ func TestEngagementReportRejectsEvenProportionalFactChanges(t *testing.T) {
 	approved := engagementReportDecodeSnapshot(t, engagementReportRequest(t, f.router.approveEngagementReport, http.MethodPost, f.event, input, f.ctx, nil))
 	reportTestFact(t, approved.Facts, "visitors", 1)
 }
+
+func TestEngagementReportRefusalsIdentifyInvalidSignalsAndKeepTheBatchAtomic(t *testing.T) {
+	f := newEngagementReportFixture(t)
+	headers := map[string]string{"X-Device-ID": "browser"}
+	late := engagementReportSignalPayload("late", "page_view", nil)
+	late["occurred_at"] = time.Now().UTC().Add(2 * time.Hour).Format(time.RFC3339Nano)
+	valid := engagementReportSignalPayload("valid", "page_view", map[string]interface{}{"dropped_clock": 2, "dropped_expired": 3, "clock_corrected": true})
+	send := func(events ...interface{}) *httptest.ResponseRecorder {
+		return engagementReportRequest(t, f.router.recordReportSignals, http.MethodPost, f.event, map[string]interface{}{"events": events}, f.ctx, headers)
+	}
+	response := send(valid, late, engagementReportSignalPayload("guest", "registration_completed", nil),
+		engagementReportSignalPayload("sponsor", "sponsor_view", map[string]interface{}{"sponsor_id": 987654}))
+	engagementReportRequireStatus(t, response, http.StatusBadRequest)
+	var body struct {
+		Message    string                  `json:"message"`
+		Rejected   []reportSignalRejection `json:"rejected"`
+		ServerTime time.Time               `json:"server_time"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	want := []reportSignalRejection{{1, "clock"}, {2, "invalid"}, {3, "invalid"}}
+	if fmt.Sprint(body.Rejected) != fmt.Sprint(want) || body.Message != "Misurazione non valida." || time.Since(body.ServerTime) > time.Minute {
+		t.Fatalf("unexpected refusal: %+v", body)
+	}
+	var count int
+	if err := f.conn.QueryRow(`SELECT COUNT(*) FROM engagement_report_signals WHERE event_id=?`, f.event).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("refused batch was partially stored: count=%d err=%v", count, err)
+	}
+	engagementReportRequireStatus(t, send(valid), http.StatusNoContent)
+	var metadata string
+	if err := f.conn.QueryRow(`SELECT metadata FROM engagement_report_signals WHERE event_id=? AND signal_id='valid'`, f.event).Scan(&metadata); err != nil || metadata != `{"clock_corrected":true,"dropped_clock":2,"dropped_expired":3}` {
+		t.Fatalf("loss counters were not stored: %s, %v", metadata, err)
+	}
+}
+
+func TestEngagementReportTemporaryDatabaseFailuresAreNotDefinitive(t *testing.T) {
+	for _, table := range []string{"sponsors", "fan_sessions"} {
+		t.Run(table, func(t *testing.T) {
+			f := newEngagementReportFixture(t)
+			if _, err := f.conn.Exec(`PRAGMA foreign_keys=OFF`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.conn.Exec(`ALTER TABLE ` + table + ` RENAME TO unavailable_table`); err != nil {
+				t.Fatal(err)
+			}
+			view := engagementReportSignalPayload("view", "sponsor_view", map[string]interface{}{"sponsor_id": 1})
+			engagementReportRequireStatus(t, engagementReportRequest(t, f.router.recordReportSignals, http.MethodPost, f.event, map[string]interface{}{"events": []interface{}{view}}, f.ctx,
+				map[string]string{"X-Device-ID": "browser", "X-Fan-Session": "token"}), http.StatusInternalServerError)
+		})
+	}
+}

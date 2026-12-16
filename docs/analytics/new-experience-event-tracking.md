@@ -41,6 +41,56 @@ L'uscita usa invii keepalive, ma chiusura forzata del browser, assenza di rete e
 blocco della telemetria possono causare osservazioni mancanti. Queste durate
 restano misure del browser, non presenze certificate.
 
+## Affidabilità della consegna
+
+- **Errori temporanei** (assenza di rete, timeout, 408, 425, 429, 5xx): stessi ID,
+  attesa crescente fino a 30 secondi e, dopo dieci errori consecutivi, di circa
+  5 minuti. `Retry-After` viene rispettato fino a 10 minuti. Dopo 30 tentativi l'evento è scartato.
+  Il tempo trascorso offline non consuma tentativi.
+- **Rifiuti definitivi** (altri 4xx): il server salva il gruppo solo se tutti gli
+  eventi sono validi. La risposta 400 indica in `rejected` posizione e motivo e in
+  `server_time` l'ora del server. Il browser scarta solo quelli non validi. Con un
+  server senza dettagli, divide il gruppo fino a isolarli.
+- **Orologio errato**: se il server rifiuta un orario, tutti gli eventi in coda con
+  lo stesso errore vengono corretti con un unico scarto e contrassegnati da
+  `clock_corrected`. Ordine e intervalli restano invariati, anche se l'orologio
+  cambia durante la visita. Dopo un'attesa la coda parte dagli eventi più recenti,
+  che rivelano l'errore prima di salvare gli altri.
+- **Limiti della correzione**: uno scarto entro 5 minuti in avanti o 30 giorni
+  indietro è accettato e non viene corretto. Gli eventi già salvati non vengono
+  riscritti: la continuità con quelli corretti dopo non è garantita, per esempio
+  se la pagina si chiude con più gruppi in coda.
+- **Risposte perse**: ogni evento mantiene il proprio ID e il server lo salva una
+  sola volta per partita.
+
+Gli scarti sono riportati nei metadati del primo evento utile come `dropped_rejected`,
+`dropped_clock`, `dropped_overflow` e `dropped_expired`. Non alimentano KPI:
+
+```sql
+SELECT event_id,
+       SUM(COALESCE(json_extract(metadata,'$.dropped_rejected'),0)) AS rifiutati,
+       SUM(COALESCE(json_extract(metadata,'$.dropped_clock'),0))    AS orologio,
+       SUM(COALESCE(json_extract(metadata,'$.dropped_overflow'),0)) AS coda_piena,
+       SUM(COALESCE(json_extract(metadata,'$.dropped_expired'),0))  AS tentativi_esauriti
+FROM engagement_report_signals GROUP BY event_id;
+```
+
+Sono indicativi, non un totale esatto. Per difetto: se il tifoso non invia altri
+eventi dalla stessa scheda, il conteggio non arriva al server. Per eccesso: un evento
+salvato la cui risposta è andata persa può risultare scartato se i tentativi
+successivi falliscono. Un backend precedente ignora questi contatori.
+
+### Ordine di deployment
+
+1. **Backend**, poi verifica che `POST /events/{id}/report-signals` risponda 204 a un
+   gruppo valido e 400 con `rejected` e `server_time` a uno non valido.
+2. **Frontend**.
+
+Il frontend precedente funziona con il backend nuovo come prima. Il frontend nuovo
+funziona anche con il backend precedente, ma senza dettagli scarta gli eventi con
+orario errato invece di correggerli e perde i contatori. In caso di rollback
+l'ordine è inverso: prima il frontend, poi il backend. Non servono migrazioni.
+
 ## Privacy
 
 La nuova esperienza non inizializza PostHog e non crea identificatori per questo
